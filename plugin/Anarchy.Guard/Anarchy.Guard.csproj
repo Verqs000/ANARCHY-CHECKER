@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework><LangVersion>9.0</LangVersion><Nullable>disable</Nullable><AssemblyName>AnarchyGuard</AssemblyName><RootNamespace>Anarchy.Guard</RootNamespace><Version>3.0.0</Version>
+    <DebugType>none</DebugType><Deterministic>true</Deterministic><PathMap>$(MSBuildProjectDirectory)=/src</PathMap><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion><CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <BepInExCore Condition="'$(BepInExCore)' == ''">$(MSBuildThisFileDirectory)..\bepinex\BepInEx\core</BepInExCore>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" IncludeAssets="compile" PrivateAssets="all" />
+    <Reference Include="BepInEx"><HintPath>$(BepInExCore)\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(BepInExCore)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>
