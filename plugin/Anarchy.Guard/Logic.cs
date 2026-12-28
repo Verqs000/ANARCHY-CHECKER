@@ -28,7 +28,10 @@ namespace Anarchy.Guard
         // Ceilings the game itself uses in its fastest mode. The live value from the game's own speed method wins when higher.
         public const double MaxJumpSpeed = 8.5, MaxJumpMultiplier = 1.3, BurstOverCap = 1.5;
         // Tags. A touching hand is well under a metre from the middle of the other player; the rest is room for lag.
-        public const double TagReach = 1.6, TagReachRemote = 3.5, TagLagSeconds = 0.15, TagLagMax = 2.0, TagHistory = 0.35;
+        // Checked against 37 player tags in a recorded 41-minute scrim: none is refused, the closest has 0.4 m to spare.
+        // Corrections in ten minutes before they count as strong evidence. The busiest player in that scrim needed about 30.
+        public const int ManyMoves = 60; public const double ManyMovesSeconds = 600;
+        public const double TagReach = 2.0, TagReachRemote = 3.5, TagLagSeconds = 0.15, TagLagMax = 2.0, TagHistory = 0.50;
     }
 
     /// <summary>

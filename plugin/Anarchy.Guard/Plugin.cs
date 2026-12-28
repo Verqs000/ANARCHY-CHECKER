@@ -89,12 +89,15 @@ namespace Anarchy.Guard
 
             float cap = 0; foreach (var w in _watch) if (w.name == "maxJumpSpeed") cap = (float)w.get(); double mult = 1; foreach (var w in _watch) if (w.name.EndsWith("umpMultiplier", StringComparison.Ordinal)) mult = Math.Max(mult, w.get()); if (cap <= 0) cap = (float)Rules.MaxJumpSpeed;
             var r = _budget.Step(new MoveInput { Time = now, Dt = dt, Scale = scale, Body = V(root.position), Velocity = V(_game.Velocity(body)), HandTravel = hand, HeadTravel = headMove, Excused = _game.Excused || body.isKinematic, SpeedCap = cap * mult });
-            if (r.ClampVelocity) { _game.SetVelocity(body, U(r.Velocity)); _moves++; Say("speed-boost", 0.45, "A burst of speed no push could give was removed", "", 5f); }
-            if (r.Undo.Length > 0) { Shift(body, root, -U(r.Undo)); _moves++; Say("pull-mod", _moves > 40 ? 0.7 : 0.4, "Movement nothing in the game caused was undone (pull mod, fly or speed)", N(r.Undo.Length) + " m", 5f); }
+            if (r.ClampVelocity) { _game.SetVelocity(body, U(r.Velocity)); _moves++; Often(now); Say("speed-boost", 0.45, "A burst of speed no push could give was removed", "", 5f); }
+            if (r.Undo.Length > 0) { Shift(body, root, -U(r.Undo)); _moves++; Say("pull-mod", Often(now) > Rules.ManyMoves ? 0.7 : 0.4, "Movement nothing in the game caused was undone (pull mod, fly or speed)", N(r.Undo.Length) + " m", 5f); }
             if (r.Teleport) Say("teleport", 0, "The player jumped to another place", "", 5f);
             { var hp = V(head.position); double G(Transform x) => x == null ? double.NaN : (V(x.position) - hp).Length / scale; _link.Send("P", Link.Clock.ToString("0.00000", CultureInfo.InvariantCulture), N(G(_game.Controller(0))), N(G(_game.Controller(1)))); }
             if (now >= _nextMotion) { _nextMotion = now + 0.1f; var hp = head.position; string D(Transform x) => x == null ? "" : N((x.position - hp).magnitude / scale); _link.Send("M", D(_game.Controller(0)), D(_game.Controller(1)), D(_game.Follower(0)), D(_game.Follower(1)), N(V(_game.Velocity(body)).Flat), N(cap * mult), N(scale), _game.Excused ? "1" : "0"); }
         }
+        readonly Queue<float> _recent = new Queue<float>();
+        /// <summary>Corrections in the last ten minutes, so a long honest session never adds up to a cheat.</summary>
+        int Often(float now) { _recent.Enqueue(now); while (_recent.Count > 0 && now - _recent.Peek() > Rules.ManyMovesSeconds) _recent.Dequeue(); return _recent.Count; }
         static void Shift(Rigidbody b, Transform root, Vector3 by) { root.position += by; b.position = root.position; }
 
         // ------------------------------------------------------------------------------------------------ tags
