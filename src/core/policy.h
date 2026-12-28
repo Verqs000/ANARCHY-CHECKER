@@ -4,7 +4,7 @@
 #include <string_view>
 namespace anarchy::policy {
 inline constexpr const char* kName = "Anarchy Checker v3";
-inline constexpr const char* kVersion = "3.0.1";
+inline constexpr const char* kVersion = "3.0.2";
 inline constexpr int  kRevision = 1;
 inline constexpr unsigned kGameAppId = 1533390, kSteamVrAppId = 250820;
 inline constexpr const wchar_t* kGameExe = L"Gorilla Tag.exe";
@@ -21,6 +21,9 @@ inline bool onlyFlag(std::string_view subject) { for (std::string_view s : { "ga
 
 // ---- SteamVR rules (league list) ----
 inline constexpr double kRefreshRates[] = { 80, 90, 144 };
+inline constexpr double kSecondLookSeconds = 2;         // unknown code in memory must still be there, unchanged, before it counts
+/// Additional predictions that are normal at the rate the game is shown at: one tick at 72, none otherwise.
+inline int allowedPredictions(double shownHz) { return shownHz >= 70.5 && shownHz <= 73.5 ? 1 : 0; }
 inline constexpr double kSupersampleMin = 100, kSupersampleMax = 150, kAppResolution = 100;
 inline constexpr int    kFovMax = 100, kMinBaseStations = 2;
 inline constexpr double kGpuWattLine = 170;

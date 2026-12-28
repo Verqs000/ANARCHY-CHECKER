@@ -16,11 +16,46 @@ const std::vector<File>& files() {
 }
 void approve(TrustService& t) { for (auto& f : files()) t.approve(f.sha256, "part of the Anarchy guard"); }
 bool installed(const std::wstring& dir) { if (files().empty()) return false; for (auto& f : files()) if (hashFile(join(dir, f.path)).sha256 != f.sha256) return false; return true; }
+static std::string sleeping() {                             // the loader's settings file with the loader switched off
+    static const std::string t = [] { for (auto& f : files()) if (iends(f.path, L"doorstop_config.ini")) { std::string s((const char*)f.data, f.size); auto i = s.find("enabled = true"); if (i != std::string::npos) return s.replace(i, 14, "enabled = false"); } return std::string(); }(); return t;
+}
+bool ours(const std::string& sha) {
+    static const std::set<std::string> all = [] { std::set<std::string> s{      // shipped with 3.0.0 and 3.0.1
+        "1A21CC03424FC82C3DD1346905D16494536B9595AE4162228D99FB7C285C1031",
+        "D256C5373692A184018F171144712460CED1A6F01562FDE26E742B077B36CBD6",
+        "661E54E6BBF64AC0F97B4D5534500E62C42DE2CE22FC89AF7F8055C6321CD6B8",
+        "821C9FC052FC956EA2D33F660B7584E8D6C2F8E689931A5CFF18C41B5E9D4A55",
+        "D0739C4A13F369094CB164C205EE4CCA5392BDD7241B9F242EE13F0D4C0B1856",
+        "116F8B879B1B87566F5CE30106FC5D5718DA69D3870315D184A4460379A765C7",
+        "C65B42034BC8FFB9F0B336E416DC3884E3F99FC5A5A89EB1F2FF7868412322CD",
+        "4D6175FA6DFEE743423380F62FB5CC7F1811B469748538BD1B974DED34F3F907",
+        "5896D1898F616701FFF18F3B2C71E6B844D2390EF9F41E1C5FCCCE8CB27C698E",
+        "174DB44A067F58561510AF746F3CAEB032037762C57A31C8D9EE32DB25174984",
+        "54AC539FB5DDC8B44C0E9ACD0FCB7324F89D1A072EDF8EBC1B06DD691E3D3927",
+        "7AE470288FFF4A402899C254D0A76CEFEF55877F5C54F96E83C797CC5BB6E2F6",
+        "40E49BB314391CD7BDDC2644F8553EEBA92C194B940836B103DF16955C464E0C",
+        "9D1495F147AC93C4F81F84538C1A326E8F8A6AEFC78D6289D798F3CE1162C5E9",
+        "4D5C6DFA0F771C6A5B1B0C559ACA0BD0ECE7D08B08FFF894708DC3B73CE73CFC",
+        "D3B62F4C9C3E2196EF82603C52D6B98C043A0D6C125C081FD33D7CA3798B41B8" }; for (auto& f : files()) s.insert(f.sha256); if (!sleeping().empty()) s.insert(sha256(sleeping())); return s; }(); return !sha.empty() && all.count(sha);
+}
+// The guard itself is the mark: it goes in first and comes out last. A mod loader without it is not ours to remove.
+bool present(const std::wstring& dir) { return !dir.empty() && ours(hashFile(join(dir, L"BepInEx\\plugins\\AnarchyGuard.dll")).sha256); }
+void standDown(const std::wstring& dir) { if (dir.empty() || sleeping().empty()) return; auto p = join(dir, L"doorstop_config.ini"); if (ours(hashFile(p).sha256)) writeFileAtomic(p, sleeping().data(), sleeping().size()); }
+std::wstring loaderLog() { return join(dataDir(), L"last-loader.log"); }
 std::string install(const std::wstring& dir) {
     if (files().empty()) return "this build does not contain the in-game guard"; if (installed(dir)) return {}; for (auto d : { L"BepInEx", L"BepInEx\\core", L"BepInEx\\plugins" }) CreateDirectoryW(join(dir, d).c_str(), nullptr);
-    for (auto& f : files()) { auto p = join(dir, f.path); if (hashFile(p).sha256 != f.sha256) { if (exists(p)) if (auto e = quarantineFile(p, "Replaced by the Anarchy guard's own copy"); !e.empty()) return e; if (!writeFileAtomic(p, f.data, f.size)) return "could not write " + U(f.path) + fmt(" (error %lu)", GetLastError()); } } return {};
+    for (auto i = files().rbegin(); i != files().rend(); ++i) { auto& f = *i; auto p = join(dir, f.path); if (auto h = hashFile(p).sha256; h != f.sha256) { if (exists(p) && !ours(h)) if (auto e = quarantineFile(p, "Replaced by the Anarchy guard's own copy"); !e.empty()) return e; if (!writeFileAtomic(p, f.data, f.size)) return "could not write " + U(f.path) + fmt(" (error %lu)", GetLastError()); } } return {};
 }
-bool uninstall(const std::wstring& dir) { bool ok = true; for (auto& f : files()) { auto p = join(dir, f.path); if (exists(p) && hashFile(p).sha256 == f.sha256) ok &= DeleteFileW(p.c_str()) != 0; } for (auto d : { L"BepInEx\\plugins", L"BepInEx\\core" }) RemoveDirectoryW(join(dir, d).c_str()); return ok; }
+bool uninstall(const std::wstring& dir, double wait) {
+    if (dir.empty()) return false; if (!present(dir)) return true; bool ok = false; double until = nowSeconds() + wait;
+    do { ok = true; for (auto& f : files()) { auto p = join(dir, f.path); if (!ok) break; /* winhttp.dll comes first: while it is in use the rest has to stay as well */ if (exists(p) && ours(hashFile(p).sha256)) { SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL); ok &= DeleteFileW(p.c_str()) != 0; } } if (!ok && nowSeconds() < until) Sleep(200); } while (!ok && nowSeconds() < until);
+    if (!ok) { standDown(dir); return false; }              // still in use: at least the next start does not load it
+    // What the loader itself wrote. Its log is kept for the test pack. Somebody else's files, and folders that hold them, stay.
+    auto b = join(dir, L"BepInEx"); if (auto l = join(b, L"LogOutput.log"); exists(l)) CopyFileW(l.c_str(), loaderLog().c_str(), FALSE);
+    bool others = false; auto made = [&](const std::wstring& p) { auto r = lower(p.substr(b.size() + 1)); return r.rfind(L"logoutput.log", 0) == 0 || r == L"errorlog.log" || r == L"config\\bepinex.cfg" || (r.rfind(L"cache\\", 0) == 0 && iends(r, L".dat")); }; std::vector<std::wstring> gone;
+    walk(b, 6, [&](const std::wstring& p, const WIN32_FIND_DATAW& d) { if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return; if (made(p)) gone.push_back(p); else others = true; }); if (!others) for (auto& p : gone) DeleteFileW(p.c_str());
+    for (auto d : { L"BepInEx\\plugins", L"BepInEx\\patchers", L"BepInEx\\config", L"BepInEx\\cache", L"BepInEx\\core", L"BepInEx" }) RemoveDirectoryW(join(dir, d).c_str()); return true;      // only empty folders go
+}
 }
 std::vector<Hook> launchHooks() {
     std::vector<Hook> r; const std::wstring E = L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"; std::vector<std::pair<HKEY, std::wstring>> envs{ { HKEY_CURRENT_USER, L"Environment" }, { HKEY_LOCAL_MACHINE, E } };
@@ -35,7 +70,18 @@ std::vector<std::pair<std::string, std::wstring>> openXrLayers() {
 }
 static std::wstring vault() { auto d = join(dataDir(), L"quarantine"); CreateDirectoryW(d.c_str(), nullptr); return d; }
 static void flip(Bytes& b) { for (auto& x : b) x ^= 0xA5; }              // a quarantined file must not be able to run or be loaded by accident
+std::string neededBy(const SteamApp& a, const std::wstring& p) {
+    if (!istarts(p, a.dir + L"\\")) return {}; auto own = steamFiles(a); if (!own) return "Steam's file list cannot be read, so it is not certain that " + a.name + " works without it";
+    return own->count(lower(p.substr(a.dir.size() + 1))) ? a.name + " needs it" : "";
+}
+/// Why a file has to stay where it is; "" when it may be moved.
+static std::string needed(const std::wstring& path) {
+    wchar_t full[4096]; DWORD n = GetFullPathNameW(path.c_str(), 4096, full, nullptr); std::wstring p = n && n < 4096 ? full : path; if (istarts(p, windowsDir() + L"\\")) return "it is part of Windows";
+    for (u32 id : { policy::kGameAppId, policy::kSteamVrAppId }) if (auto a = findApp(id)) if (auto why = neededBy(*a, p); !why.empty()) return why;
+    return {};
+}
 std::string quarantineFile(const std::wstring& path, const std::string& reason) {
+    if (auto why = needed(path); !why.empty()) return U(fileName(path)) + " was left alone: " + why;
     auto b = readFile(path, 512u << 20); if (!b) return "could not read " + U(path); auto sha = sha256(b->data(), b->size()); auto id = shortId(); flip(*b); auto base = join(vault(), W(id));
     if (!writeFileAtomic(base + L".bin", b->data(), b->size()) || !writeText(base + L".json", json{ {"original", U(path)}, {"sha256", sha}, {"reason", reason}, {"time", unixNow()} }.dump(1, ' ', false, json::error_handler_t::replace))) return "could not write to the quarantine folder";
     auto back = readFile(base + L".bin"); if (!back) return "could not check the quarantined copy"; flip(*back); if (sha256(back->data(), back->size()) != sha) return "the quarantined copy is damaged; the original was left alone"; SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL); if (!DeleteFileW(path.c_str())) { DeleteFileW((base + L".bin").c_str()); DeleteFileW((base + L".json").c_str()); return "could not remove " + U(path) + " (is it in use?)"; } return {};
@@ -48,12 +94,13 @@ PreLaunch runPreLaunch(TrustService& trust, EventLog& log, const std::function<v
     status("Looking for Gorilla Tag"); add(isElevated() ? Check::Ok : Check::Block, "Administrator", isElevated() ? "Running with the rights needed to protect the game" : "Start Anarchy Checker as administrator; without that, other programs cannot be kept out");
     p.app = findApp(policy::kGameAppId); if (!p.app) { add(Check::Block, "Gorilla Tag", "The Steam version of Gorilla Tag was not found on this PC"); return p; }
     if (processRunning(policy::kGameExe)) add(Check::Block, "Game closed", "Gorilla Tag is already running. Close it: it has to start under protection");
+    else if (guard::present(p.app->dir)) guard::uninstall(p.app->dir, 2);              // leftovers of an earlier match or an older checker
     p.files = verifyApp(*p.app, [&](size_t a, size_t b) { status(fmt("Comparing game files with Steam: %zu of %zu", a, b)); }); trust.setReference(p.files.reference); auto build = "Build " + p.app->buildId;
     if (!p.files.available) add(Check::Block, "Game files", p.files.detail); else if (!p.files.clean()) { auto bad = p.files.modified; bad.insert(bad.end(), p.files.missing.begin(), p.files.missing.end()); add(Check::Block, "Game files", "Not what Steam shipped: " + names(bad) + ". In Steam: right-click Gorilla Tag > Properties > Installed Files > Verify"); } else add(Check::Ok, "Game files", build + " · " + p.files.detail + " · fingerprint " + p.files.fingerprint);
-    status("Checking for added files"); std::set<std::string> ours; for (auto& f : guard::files()) ours.insert(f.sha256);
-    for (auto& x : p.files.extra) { auto f = join(p.app->dir, x); if (ours.count(hashFile(f).sha256)) continue; if (auto v = trust.evaluate(f); v.trusted()) continue; p.unknownFiles.push_back(f); }
+    status("Checking for added files"); 
+    for (auto& x : p.files.extra) { auto f = join(p.app->dir, x); if (guard::ours(hashFile(f).sha256)) continue; if (auto v = trust.evaluate(f); v.trusted()) continue; p.unknownFiles.push_back(f); }
     if (!p.unknownFiles.empty()) add(Check::Block, "Added files", fmt("%zu file(s) in the game folder are not from Steam: ", p.unknownFiles.size()) + names(p.unknownFiles)); else add(Check::Ok, "Added files", "Nothing extra in the game folder");
-    if (p.unknownFiles.empty() && p.files.clean()) { auto e = guard::install(p.app->dir); add(e.empty() ? Check::Ok : Check::Block, "In-game guard", e.empty() ? "Installed and genuine" : "Could not be installed: " + e); }
+    if (p.unknownFiles.empty() && p.files.clean()) add(guard::files().empty() ? Check::Block : Check::Ok, "In-game guard", guard::files().empty() ? "This build does not contain the in-game guard" : "Ready. It is added when the match starts and taken out when it ends");
     status("Checking Windows"); auto s = securityState(); std::string bad; if (policy::kBlockTestSigning && s.testSigning) bad = "Test signing is on, so unsigned drivers can load. Turn it off: bcdedit /set testsigning off, then restart"; if (s.known && s.integrityOff) bad = "Windows is not checking driver signatures"; if (policy::kBlockKernelDebugger && s.debugger) bad = "A kernel debugger is attached";
     add(!bad.empty() ? Check::Block : Check::Ok, "Driver signing", bad.empty() ? "Windows only loads signed drivers" : bad); std::string weak; if (s.secureBoot == 0) weak += "Secure Boot is off. "; if (s.memoryIntegrity == 0) weak += "Memory Integrity is off. "; if (s.driverBlocklist == 0) weak += "The vulnerable-driver blocklist is off. "; if (s.dmaProtection == 0) weak += "Kernel DMA protection is off. "; add(weak.empty() ? Check::Ok : Check::Warn, "Kernel protection", weak.empty() ? "Secure Boot and Memory Integrity are on" : weak + "Turning these on makes kernel and DMA cheats much harder");
     for (auto& d : pciDevices()) { double w; auto why = dmaSuspicion(d, w); if (w >= .3) add(Check::Warn, "Hardware", U(d.name) + " " + why); }
@@ -92,6 +139,8 @@ std::wstring exportTestPack(const Engine& e, const EventLog& log, const std::opt
     { auto& l = live(); std::lock_guard g(l.m); auto ms = [](double v) { return std::isnan(v) ? std::string("not measured") : fmt("%.0f ms", v * 1000); }; t += "\r\nHeadset: " + (l.headset.empty() ? "not seen since the checker was opened" : l.headset) + fmt(" at %.0f Hz\r\n", l.hz) + "Prediction in the game: usual " + ms(l.preds.baseLead) + ", highest " + ms(l.preds.maxGame) + ", limit " + ms(PredMeter::allowedGameLead(l.hz)) + "\r\nPrediction in tracking: highest " + ms(l.preds.maxTrack) + fmt("\r\nFurthest reach %.2f m, fastest hand %.1f m/s, %d pops\r\n", l.track.peakReach, l.track.peakSpeed, l.track.pops); }
     t += "\r\nProtections\r\n"; for (auto& m : e.status()) t += "  " + m.title + ": " + m.detail + fmt(" (average %.1f ms, longest %.1f ms, %d findings)\r\n", m.avgMs, m.maxMs, m.signals); t += "\r\nChecks before the match\r\n"; if (pre) for (auto& c : pre->checks) t += std::string("  [") + (c.state == Check::Ok ? "ok" : c.state == Check::Warn ? "warning" : "BLOCKED") + "] " + c.title + ": " + c.detail + "\r\n"; else t += "  (not run since the checker was opened)\r\n"; f.push_back({ "summary.txt", t });
     f.push_back({ "report.txt", reportText(e, log, scan.empty() ? "No forensic scan was run since the checker was opened.\r\n" : scan) }); if (auto c = readText(join(dataDir(), L"last-crash.txt")); !c.empty()) f.push_back({ "last-crash.txt", c });
+    { std::wstring low; PWSTR w = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppDataLow, 0, nullptr, &w))) low = w; CoTaskMemFree(w); auto tail = [](const std::wstring& p) { auto x = readText(p, 64u << 20); return x.size() > (2u << 20) ? x.substr(0, 1u << 20) + "\r\n[...]\r\n" + x.substr(x.size() - (1u << 20)) : x; };
+      if (!low.empty()) for (auto n : { L"Player.log", L"Player-prev.log" }) if (auto x = tail(low + L"\\Another Axiom\\Gorilla Tag\\" + n); !x.empty()) f.push_back({ "game/" + U(n), x }); if (auto x = tail(guard::loaderLog()); !x.empty()) f.push_back({ "game/loader.log", x }); }
     // Only the sections the rules look at, not the whole SteamVR settings file.
     if (auto j = json::parse(readText(vrSettingsFile()), nullptr, false, true); j.is_object()) { json k = json::object(); for (auto n : { "steamvr", "steam.app.1533390", "LastKnown", "GpuSpeed", "driver_lighthouse", "TrackingOverrides", "driver_null" }) if (j.contains(n)) k[n] = j[n]; f.push_back({ "steamvr-settings.json", k.dump(2, ' ', false, json::error_handler_t::replace) }); }
     std::vector<std::pair<i64, std::wstring>> logs; walk(dirName(log.file()), 0, [&](const std::wstring& p, const WIN32_FIND_DATAW& d) { if (extension(p) == L".jsonl") logs.push_back({ (i64)ft64(d.ftLastWriteTime), p }); }); std::sort(logs.rbegin(), logs.rend()); for (size_t i = 0; i < logs.size() && i < 5; i++) f.push_back({ "logs/" + U(fileName(logs[i].second)), readText(logs[i].second, 16u << 20) });

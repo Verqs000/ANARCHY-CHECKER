@@ -17,6 +17,8 @@ struct Verification {
     std::vector<std::wstring> modified, missing, extra; size_t checked = 0;
     bool clean() const { return available && modified.empty() && missing.empty(); }
 };
+/// Every file Steam installed for the app, lower case and relative to its folder. Nothing when Steam's lists cannot be read.
+std::optional<std::set<std::wstring>> steamFiles(const SteamApp& app);
 bool loadsCode(const std::wstring& rel);                                   // files a cheat could use to run code or change behaviour
 Verification verifyApp(const SteamApp& app, const std::function<void(size_t, size_t)>& progress = {});
 }

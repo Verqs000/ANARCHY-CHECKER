@@ -12,6 +12,6 @@ closes the game when it thinks it found tampering. Remove BepInEx and other mods
 4. Walk about two metres across your room: the game should hold you back.
 5. Close the game, but **leave the checker open**. On the Dashboard, write down anything odd and press **Export test pack**. It runs a scan first.
 6. Send the zip that appears on your desktop. That is all that is needed.
-7. To clean up: **Diagnostics > Remove guard from the game folder**.
+7. The guard is taken out of the game folder when the match ends. If the game does not start, press **Clean install > Repair Gorilla Tag**.
 
 The zip leaves out your Windows user name and PC name, but it lists programs and files from your PC. Look through it first and send it privately.

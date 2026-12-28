@@ -63,7 +63,10 @@ void Engine::loop() {
 }
 void Engine::finish() {
     { Evidence sum; for (auto& m : status()) sum[m.title] = m.detail + fmt(" | average %.1f ms, longest %.1f ms", m.avgMs, m.maxMs); sum["Checker CPU"] = fmt("%.2f%% of a core", cpuPercent()); info("engine", "session-summary", "State of every protection when the match ended", sum); }
-    for (auto& m : modules) { try { m->detach(*this, *s_); } catch (...) {} } if (closeGame_ && enforce && s_->alive()) TerminateProcess(s_->game, 0); std::string why = endReason(); info("engine", "session-end", "Protection ended: " + why, { {"verdict", levelName(verdict())}, {"minutes", fnum((nowSeconds() - s_->started) / 60)} });
+    for (auto& m : modules) { try { m->detach(*this, *s_); } catch (...) {} } if (closeGame_ && enforce && s_->alive()) TerminateProcess(s_->game, 0);
+    if (closeGame_ && enforce) WaitForSingleObject(s_->game, 8000); DWORD code = 0;
+    if (GetExitCodeProcess(s_->game, &code) && code >= 0xC0000000u && code != 0xC000013Au) { std::lock_guard l(m_); if (endReason_ == "Game closed") { endReason_ = fmt("Gorilla Tag crashed (code %08lx)", code) + (s_->age() < 90 ? " while it was starting" : ""); info("engine", "game-crashed", endReason_, { {"code", fmt("%08lx", code)}, {"after", fmt("%.0f seconds", s_->age())} }); } }
+    if (ended) { try { ended(*s_); } catch (...) {} } std::string why = endReason(); info("engine", "session-end", "Protection ended: " + why, { {"verdict", levelName(verdict())}, {"minutes", fnum((nowSeconds() - s_->started) / 60)} });
     std::lock_guard l(m_); s_.reset(); pid_ = 0; running_ = false; for (auto& m : modules) { m->detail = "Waiting for a session"; m->degraded = false; }
 }
 void Engine::stop(const std::string& why, bool close) { if (running_) { { std::lock_guard l(m_); if (endReason_.empty()) endReason_ = why; } closeGame_ = close; stop_ = true; } if (thread_.joinable() && thread_.get_id() != std::this_thread::get_id()) thread_.join(); }

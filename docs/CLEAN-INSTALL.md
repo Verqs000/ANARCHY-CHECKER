@@ -1,5 +1,14 @@
 # Clean install
 
+## The game does not start?
+Press **Repair Gorilla Tag** on the **Clean install** page. It takes the in-game guard out, puts back game files from quarantine and lets Steam
+repair what is damaged. Settings stay.
+
+Without the checker: in Steam, right-click Gorilla Tag > Manage > Browse local files, and delete `winhttp.dll`. The game does not need that file.
+Checkers 3.0.0 and 3.0.1 carried a mod loader that crashes Unity 6 games at start, and left it in the game folder.
+
+## Removing and reinstalling
+
 The **Clean install** page removes Gorilla Tag, SteamVR or both, and can have Steam install a fresh copy.
 
 1. Tick what to remove and press **Show what will be removed**. Nothing is deleted yet.
@@ -11,7 +20,7 @@ The **Clean install** page removes Gorilla Tag, SteamVR or both, and can have St
 |---|---|---|
 | Install folder, including mods, BepInEx and added drivers | yes | yes |
 | Shader cache, unfinished downloads, Workshop items | yes | yes |
-| Settings | the game's own settings on this PC | settings, room setup, bindings, base station data, list of added drivers |
+| Settings | the game's own settings on this PC | settings, room setup, bindings, base station data, list of added drivers (signed headset drivers stay connected) |
 
 **It cannot be undone.** Files do not go to the Recycle Bin.
 

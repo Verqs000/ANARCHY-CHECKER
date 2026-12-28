@@ -1,6 +1,7 @@
 #include "reinstall.h"
 #include "policy.h"
 #include "process.h"
+#include "trust.h"
 #include "session.h"
 #include <nlohmann/json.hpp>
 #include <shellapi.h>
@@ -39,6 +40,17 @@ static void add(Plan& plan, const std::wstring& path, std::string what, bool inL
         t.files++; t.bytes += (u64(d.nFileSizeHigh) << 32) | d.nFileSizeLow; });
     else { t.files = 1; WIN32_FILE_ATTRIBUTE_DATA d; if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) t.bytes = (u64(d.nFileSizeHigh) << 32) | d.nFileSizeLow; }
     plan.targets.push_back(std::move(t));
+}
+
+/// A headset's own driver (Quest, Pico, Vive, Virtual Desktop ...): every library in it is signed. Without it the headset may not work.
+static bool signedDriver(const std::wstring& dir) {
+    if (dir.size() < 4 || dir[1] != L':') return false; int n = 0; bool ok = true;
+    walk(dir + L"\\bin\\win64", 1, [&](const std::wstring& f, const WIN32_FIND_DATAW& d) { if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || extension(f) != L".dll") return; n++; ok = ok && verifySignature(f).valid; }); return n && ok;
+}
+/// The driver list with only the signed drivers left in it; empty when there are none.
+static std::string keptDrivers(const std::wstring& file) {
+    auto j = json::parse(readText(file, 1 << 20), nullptr, false, true); if (!j.is_object() || !j.contains("external_drivers") || !j["external_drivers"].is_array()) return {};
+    json keep = json::array(); for (auto& d : j["external_drivers"]) if (d.is_string() && signedDriver(W(d.get<std::string>()))) keep.push_back(d); if (keep.empty()) return {}; j["external_drivers"] = keep; return j.dump(1, '\t', false, json::error_handler_t::replace);
 }
 
 Plan makePlan(App app, const Places& p) {
@@ -81,10 +93,10 @@ Plan makePlan(App app, const Places& p) {
         add(plan, cfg + L"\\vrappconfig", "Settings and bindings per VR game", false);
         add(plan, cfg + L"\\lighthouse", "Stored base station and controller data", false);
         if (!p.localAppData.empty()) {
-            add(plan, p.localAppData + L"\\openvr\\openvrpaths.vrpath", "List of added drivers and SteamVR folders", false);
+            add(plan, p.localAppData + L"\\openvr\\openvrpaths.vrpath", "List of added drivers and SteamVR folders. Signed drivers your headset may need stay connected", false);
             add(plan, p.localAppData + L"\\SteamVR", "SteamVR cache", false);
             auto j = json::parse(readText(p.localAppData + L"\\openvr\\openvrpaths.vrpath", 1 << 20), nullptr, false, true);
-            if (j.is_object() && j.contains("external_drivers") && j["external_drivers"].is_array()) for (auto& d : j["external_drivers"]) if (d.is_string())
+            if (j.is_object() && j.contains("external_drivers") && j["external_drivers"].is_array()) for (auto& d : j["external_drivers"]) if (d.is_string() && !signedDriver(W(d.get<std::string>())))
                 plan.notes.push_back("This added driver will be disconnected from SteamVR: " + d.get<std::string>() + ". If your headset needs it, open or reinstall its program afterwards.");
         }
         plan.notes.push_back("You have to do the room setup again, and controller bindings go back to normal.");
@@ -184,11 +196,33 @@ Outcome deepUninstall(const Plan& plan, const Places& p, const Hooks& h) {
         if (t.inLibrary && anyManifest(plan.app, p)) { o.message = "Steam started installing " + name + " again, so the rest was left alone."; return o; }
         h.status("Removing: " + t.what);
         if (t.registry) { auto e = RegDeleteTreeW(HKEY_CURRENT_USER, t.path.c_str()); if (e == ERROR_SUCCESS) { RegDeleteKeyW(HKEY_CURRENT_USER, t.path.c_str()); o.removed += t.files; } else if (e != ERROR_FILE_NOT_FOUND) o.left.push_back(L"HKCU\\" + t.path); }
-        else removeTree(t.path, o.removed, o.bytes, o.left);
+        else { auto keep = iends(t.path, L"\\openvrpaths.vrpath") ? keptDrivers(t.path) : std::string(); removeTree(t.path, o.removed, o.bytes, o.left); if (!keep.empty()) writeText(t.path, keep); }
     }
     o.ok = o.left.empty();
     o.message = o.ok ? name + " and its leftovers are gone." : fmt("%s is uninstalled, but %zu files are in use. Restart the PC and run the deep uninstall again. First one: %s", name.c_str(), o.left.size(), U(o.left[0]).c_str());
     return o;
+}
+
+/// Lets Steam compare and repair the app's files, and waits until they are right. False when that did not happen in time.
+static bool steamCheck(App app, const SteamApp& a, const Places&, const Hooks& h) {
+    std::string name = appName(app); if (!h.openSteam(L"steam://validate/" + std::to_wstring(appId(app)))) return false; double until = nowSeconds() + h.installWait;
+    while (!stopped(h) && nowSeconds() < until) { h.status("Steam is checking and repairing " + name + ". This can take a few minutes"); for (int i = 0; i < 15 && !stopped(h) && nowSeconds() < until; i++) Sleep(200);
+        auto m = parseAppManifest(readText(manifestPath(a.library, app))); if (!m || m->busy) continue; m->steam = a.steam; m->library = a.library; m->dir = a.dir; if (verifyApp(*m).clean()) return true; }
+    return false;
+}
+
+Outcome repair(const Places& p, const Hooks& h) {
+    Outcome o; const std::string name = appName(App::GorillaTag); if (auto b = h.blockedBy(); b == name) { o.message = "Close " + b + " first, then try again."; return o; }
+    std::optional<SteamApp> a; for (auto& l : p.libraries) if (auto m = parseAppManifest(readText(manifestPath(l, App::GorillaTag))); m && ieq(W(m->name), folderName(App::GorillaTag))) { m->steam = p.steam; m->library = l; m->dir = l + L"\\steamapps\\common\\" + folderName(App::GorillaTag); a = m; break; }
+    if (!a) { o.message = "Gorilla Tag is not installed. Use \"Install a fresh copy\" below."; return o; }
+    h.status("Taking the guard out of the game folder"); bool had = guard::present(a->dir); if (!guard::uninstall(a->dir, 5)) { o.message = "The guard's files are still in use. Restart the PC and press Repair again."; return o; }
+    // Files the game needs come back from quarantine. Older checkers could move them; this one refuses to.
+    int back = 0; if (auto own = steamFiles(*a)) for (auto& q : quarantineList()) { auto f = W(q.original); if (istarts(f, a->dir + L"\\") && !exists(f) && own->count(lower(f.substr(a->dir.size() + 1))) && restoreFile(q.id).empty()) back++; }
+    std::string did = had ? "The guard was taken out. " : ""; if (back) did += fmt("%d file(s) were put back from quarantine. ", back);
+    h.status("Comparing the game files with Steam's"); auto v = verifyApp(*a, [&](size_t d, size_t n) { h.status(fmt("Comparing the game files with Steam's (%zu of %zu)", d, n)); });
+    if (!v.clean()) { if (steamCheck(App::GorillaTag, *a, p, h)) { did += "Steam repaired the game files. "; v = verifyApp(*a); } else { o.message = did + (stopped(h) ? "Stopped waiting; Steam carries on by itself." : v.available ? "Some game files are still damaged. In Steam: right-click Gorilla Tag > Properties > Installed files > Verify." : "Steam is still checking the game: " + v.detail); return o; } }
+    for (auto& x : v.extra) o.foreign.push_back(U(x)); o.ok = true;
+    o.message = did + fmt("All %zu game files are identical to Steam's. Start Gorilla Tag from Steam to test it.", v.checked) + (o.foreign.empty() ? "" : fmt(" %zu added file(s) are still in the game folder, for example %s.", o.foreign.size(), o.foreign[0].c_str())); return o;
 }
 
 Outcome freshInstall(App app, const Places& p, const Hooks& h) {
@@ -207,6 +241,7 @@ Outcome freshInstall(App app, const Places& p, const Hooks& h) {
     }
     auto v = verifyApp(*a, [&](size_t d, size_t n) { h.status(fmt("Comparing the new files with Steam's (%zu of %zu)", d, n)); });
     if (!v.available) { o.ok = true; o.message = name + " is installed again, but its files could not be compared: " + v.detail; return o; }
+    if (!v.clean() && steamCheck(app, *a, p, h)) v = verifyApp(*a);         // a damaged download is repaired right away
     o.ok = v.clean() && v.extra.empty(); for (auto& x : v.extra) o.foreign.push_back(U(x));
     o.message = o.ok ? fmt("%s is freshly installed. All %zu checked files are identical to Steam's.", name.c_str(), v.checked) : fmt("%s is installed again, but %zu files are changed or missing and %zu do not belong to it.", name.c_str(), v.modified.size() + v.missing.size(), v.extra.size());
     return o;

@@ -141,7 +141,7 @@ std::optional<Clr> Clr::parse(const Bytes& f, bool methods) {
     for (u32 i = 0; i < m.rows[26]; i++) r.pinvokeModules.push_back(lower(m.str(m.val(m.row(26, i), m.sw))));
     for (u32 i = 0; i < m.rows[28]; i++) r.pinvokes.push_back(m.str(m.val(m.row(28, i) + 2 + m.coded({ 4, 6 }, 1), m.sw)));
     if (methods) {
-        for (u32 i = 0; i < m.rows[6]; i++) { u64 p = m.row(6, i); u32 rva = get<u32>(f, p); r.methodNames.push_back(m.str(m.val(p + 8, m.sw))); r.methodHashes.push_back(rva ? bodyHash(f, pe->rvaToRaw(rva)) : ""); if (r.methodNames.back() == ".cctor" && rva) r.startupIl[i] = ilOf(f, pe->rvaToRaw(rva)); }
+        for (u32 i = 0; i < m.rows[6]; i++) { u64 p = m.row(6, i); u32 rva = get<u32>(f, p); /* native methods never run IL; Cecil drops the stub body some files carry for them */ if ((get<u16>(f, p + 4) & 0x1003) || (get<u16>(f, p + 6) & 0x2000)) rva = 0; r.methodNames.push_back(m.str(m.val(p + 8, m.sw))); r.methodHashes.push_back(rva ? bodyHash(f, pe->rvaToRaw(rva)) : ""); if (r.methodNames.back() == ".cctor" && rva) r.startupIl[i] = ilOf(f, pe->rvaToRaw(rva)); }
         for (u64 p = m.us + 1, e = m.us + m.usN; m.us && p < e && r.userStrings.size() < 200000;) {
             u8 b = get<u8>(f, p); u32 n; if (!(b & 0x80)) { n = b; p += 1; } else if (!(b & 0x40)) { n = (b & 0x3F) << 8 | get<u8>(f, p + 1); p += 2; } else { n = (b & 0x1F) << 24 | get<u8>(f, p + 1) << 16 | get<u8>(f, p + 2) << 8 | get<u8>(f, p + 3); p += 4; }
             if (p + n > e) break; if (n > 1) { std::wstring s(n / 2, 0); memcpy(s.data(), f.data() + p, (n / 2) * 2); r.userStrings.push_back(U(s)); } p += n; }
@@ -169,5 +169,20 @@ std::string loaderHelperProblem(const Clr& c, size_t size) {
     if (c.name != "MonoMod.Utils.Cil.ILGeneratorProxy" || size > (256u << 10)) return "not the mod loader's helper"; if (!c.pinvokeModules.empty() || !c.pinvokes.empty()) return "it contains native imports";
     static const std::set<std::string> refs{ "mscorlib", "netstandard", "System.Runtime", "System.Private.CoreLib", "System.Reflection.Emit", "System.Reflection.Emit.ILGeneration", "System.Reflection.Primitives", "MonoMod.Utils" }; for (auto& r : c.assemblyRefs) if (!refs.count(r)) return "it references " + r;
     for (auto& m : c.memberRefs) { auto o = m.substr(0, m.find("::")); auto dot = o.rfind('.'); auto n = dot == std::string::npos ? o : o.substr(dot + 1); if (!n.empty() && n != "ILGeneratorShim" && n != "ILGenerator" && n != "IgnoresAccessChecksToAttribute" && n != "Object") return "it uses " + o; } return {};
+}
+/// MonoMod compiles one tiny helper method into an assembly of its own ("DMDASM.<number>.Cecil").
+static std::string scratchProblem(const Clr& c, size_t size) {
+    if (size > (16u << 10)) return "it is too large"; if (!c.pinvokeModules.empty() || !c.pinvokes.empty()) return "it contains native imports";
+    static const std::set<std::string> refs{ "mscorlib", "netstandard", "System.Runtime", "System.Private.CoreLib", "MonoMod.RuntimeDetour", "MonoMod.Utils" }; for (auto& r : c.assemblyRefs) if (!refs.count(r)) return "it references " + r;
+    for (auto& m : c.methodNames) if (m.rfind("MemAllocScratch", 0) != 0) return "it contains " + m;
+    for (auto& m : c.memberRefs) if (m != "MonoMod.RuntimeDetour.Platforms.DetourRuntimeILPlatform::MemAllocScratchDummy" && m.rfind("System.Security.UnverifiableCodeAttribute::", 0) != 0 && m.rfind("System.Runtime.CompilerServices.IgnoresAccessChecksToAttribute::", 0) != 0) return "it uses " + m; return {};
+}
+MemoryAssembly judgeMemoryAssembly(const Clr& l, size_t size, const Clr* t, bool loader) {
+    using M = MemoryAssembly; bool game = !l.pinvokeModules.empty(); for (auto& r : l.assemblyRefs) for (auto p : { "UnityEngine", "Assembly-CSharp", "Photon", "Fusion" }) game |= r.rfind(p, 0) == 0;
+    bool proxy = l.name == "MonoMod.Utils.Cil.ILGeneratorProxy", scratch = l.name.size() == 21 && l.name.rfind("DMDASM.", 0) == 0 && l.name.substr(15) == ".Cecil";
+    if (proxy || scratch) { if (!loader) return { M::Foreign, "the mod loader is not installed" }; auto why = proxy ? loaderHelperProblem(l, size) : scratchProblem(l, size); if (why.empty()) return { M::Fine, {} }; return { !game && size <= (16u << 10) ? M::Copy : M::Foreign, why }; }
+    if (!t) return { M::Foreign, "no trusted file has this name" }; auto why = loaderPatchProblem(*t, l); if (why.empty()) return { M::Fine, {} };
+    std::map<std::string, int> have; for (auto& h : t->methodHashes) have[h]++; size_t same = 0; for (auto& h : l.methodHashes) if (auto i = have.find(h); i != have.end() && i->second > 0) { i->second--; same++; }
+    why += fmt("; %zu of %zu methods match", same, t->methodHashes.size()); return { !t->methodHashes.empty() && same * 2 >= t->methodHashes.size() ? M::Copy : M::Foreign, why };
 }
 }

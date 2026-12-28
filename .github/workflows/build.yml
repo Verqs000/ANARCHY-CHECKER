@@ -16,6 +16,12 @@ jobs:
         run: |
           cmake -G Ninja -S . -B build -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_RC_COMPILER=windres
           cmake --build build -- -k 0
+      - name: The loader older checkers shipped, for comparison
+        continue-on-error: true
+        run: |
+          Invoke-WebRequest https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/BepInEx_win_x64_5.4.23.2.zip -OutFile old.zip
+          Expand-Archive old.zip old
+          Copy-Item old/winhttp.dll build/old-winhttp.dll
       - name: Tests on real Windows
         run: build/tests.exe
       - name: The released exe starts

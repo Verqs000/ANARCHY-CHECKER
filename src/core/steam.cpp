@@ -62,12 +62,17 @@ bool loadsCode(const std::wstring& rel) {
     // Unity content: edited assets and settings are how "no-code" cheats ship
     if (l.find(L"_data\\") != std::wstring::npos) return e != L".log" && e != L".tmp"; return false;
 }
+static std::optional<Bytes> depotList(const SteamApp& a, u32 dep, u64 id) {
+    auto name = std::to_wstring(dep) + L"_" + std::to_wstring(id) + L".manifest"; for (auto& d : { a.steam + L"\\depotcache\\", a.library + L"\\depotcache\\", a.library + L"\\steamapps\\depotcache\\" }) if (auto b = readFile(d + name)) return b; return {};
+}
+std::optional<std::set<std::wstring>> steamFiles(const SteamApp& a) {
+    if (a.depots.empty()) return {}; std::set<std::wstring> r; for (auto& [dep, id] : a.depots) { auto b = depotList(a, dep, id); std::string err; auto m = b ? parseManifest(*b, err) : std::nullopt; if (!m || m->depot != dep || m->id != id) return {}; for (auto& f : m->files) if (!f.dir) r.insert(lower(f.path)); } return r;
+}
 Verification verifyApp(const SteamApp& a, const std::function<void(size_t, size_t)>& progress) {
     Verification v; v.buildId = a.buildId; if (a.busy) { v.detail = a.busyWhy; return v; } if (a.depots.empty()) { v.detail = "Steam's install record lists no content"; return v; }
     std::map<std::wstring, ManifestFile> want; std::set<std::wstring> known;
     for (auto& [dep, id] : a.depots) {
-        std::wstring name = std::to_wstring(dep) + L"_" + std::to_wstring(id) + L".manifest"; std::optional<Bytes> b;
-        for (auto& d : { a.steam + L"\\depotcache\\", a.library + L"\\depotcache\\", a.library + L"\\steamapps\\depotcache\\" }) if ((b = readFile(d + name))) break;
+        auto b = depotList(a, dep, id);
         if (!b) { v.detail = fmt("Steam's file list for depot %u is not on this PC. In Steam: right-click the game > Properties > Installed Files > Verify", dep); return v; }
         std::string err; auto m = parseManifest(*b, err); if (!m) { v.detail = "Steam's file list for depot " + std::to_string(dep) + " cannot be used: " + err; return v; }
         if (m->depot != dep || m->id != id) { v.detail = fmt("The file list stored for depot %u belongs to something else", dep); return v; }

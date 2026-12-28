@@ -15,8 +15,12 @@ Steam keeps a signed list of every file in each build. The checker compares the 
 Gorilla Tag update needs no new checker. If an update renames something the in-game guard uses, only that check switches off, and
 the Protection page says which one.
 
+## What it does to the game folder
+The guard and its loader are added when a match starts, switched off for later starts as soon as the game has loaded them, and
+removed when the match ends. Files that Steam lists as part of the game are never moved to quarantine.
+
 ## Extra predictions
-Checked in three places: SteamVR's own settings (put back to 0), the tracking SteamVR delivers (a driver or tool that pushes poses
+Checked in three places: SteamVR's own settings (put back to 0; one is normal at 72 Hz), the tracking SteamVR delivers (a driver or tool that pushes poses
 ahead or inflates controller speed), and the hands inside Gorilla Tag compared with the real ones. Every headset has some normal
 lead, so the last two only report clearly more than that. One extra frame (about 7-14 ms) added outside the settings is too small to
 tell from normal lead.

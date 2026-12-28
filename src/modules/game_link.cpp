@@ -3,6 +3,7 @@
 #include "modules.h"
 #include "../core/live.h"
 #include "../core/policy.h"
+#include "../core/session.h"
 #include <sddl.h>
 #include <deque>
 namespace anarchy {
@@ -12,14 +13,14 @@ double D(const std::string& s) { return s.empty() ? NAN : strtod(s.c_str(), null
 struct GameLink : Module {
     GameLink() : Module("game-link", "In-Game Guard", "Runs inside Gorilla Tag: holds game values, undoes play space abuse and pull mods, drops impossible tags, and reports other mods.", .25) {}
     Handle pipe; OVERLAPPED ov{}; Handle ev; bool pending = false, connected = false, hello = false, quit = false; std::string buf; char rb[8192]; double lastBeat = 0, lastSeen = 0; std::string version, missing; int tagHooks = -1; bool player = false, saidLate = false, saidQuiet = false, saidTags = false;
-    struct Watch { u64 at; float good; bool fixed; int bad = 0; }; std::map<std::string, Watch> watch; std::deque<std::pair<double, bool>> far_[2], beyond[2]; bool saidFar = false, saidBeyond = false;
+    struct Watch { u64 at; float good; bool fixed; int bad = 0; }; std::map<std::string, Watch> watch; std::deque<std::pair<double, bool>> far_[2], beyond[2]; bool saidFar = false, saidBeyond = false, stood = false;
     bool open() {
         std::wstring sid; HANDLE t; if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) { Handle o(t); Bytes b(256); DWORD n; LPWSTR s; if (GetTokenInformation(t, TokenUser, b.data(), 256, &n) && ConvertSidToStringSidW(((TOKEN_USER*)b.data())->User.Sid, &s)) { sid = s; LocalFree(s); } }
         auto sd = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;" + sid + L")S:(ML;;NW;;;ME)"; SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, FALSE }; ConvertStringSecurityDescriptorToSecurityDescriptorW(sd.c_str(), 1, &sa.lpSecurityDescriptor, nullptr);
         pipe = Handle(CreateNamedPipeW(L"\\\\.\\pipe\\AnarchyGuard", PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 65536, 0, &sa)); if (sa.lpSecurityDescriptor) LocalFree(sa.lpSecurityDescriptor); return (bool)pipe;
     }
     void listen() { ov = {}; ov.hEvent = ev; ResetEvent(ev); connected = false; if (ConnectNamedPipe(pipe, &ov) || GetLastError() == ERROR_PIPE_CONNECTED) SetEvent(ev); pending = true; }
-    void attach(Engine&, Session& s) override { ev = Handle(CreateEventW(nullptr, TRUE, FALSE, nullptr)); hello = quit = saidTags = saidLate = saidQuiet = saidFar = saidBeyond = player = false; buf.clear(); watch.clear(); tagHooks = -1; for (int i = 0; i < 2; i++) { far_[i].clear(); beyond[i].clear(); } lastSeen = 0; if (!open()) throw std::runtime_error("another program is using the guard's connection"); listen(); (void)s; }
+    void attach(Engine&, Session& s) override { ev = Handle(CreateEventW(nullptr, TRUE, FALSE, nullptr)); hello = quit = stood = saidTags = saidLate = saidQuiet = saidFar = saidBeyond = player = false; buf.clear(); watch.clear(); tagHooks = -1; for (int i = 0; i < 2; i++) { far_[i].clear(); beyond[i].clear(); } lastSeen = 0; if (!open()) throw std::runtime_error("another program is using the guard's connection"); listen(); (void)s; }
     void reach(Engine& e, const std::vector<std::string>& p) {
         double t = nowSeconds(); bool excused = p[8] == "1"; for (int i = 0; i < 2; i++) { double c = D(p[1 + i]), f = D(p[3 + i]), real; { std::lock_guard l(live().m); real = live().track.reachNear(t, i); } auto push = [&](std::deque<std::pair<double, bool>>& q, bool over) { q.push_back({ t, over }); while (q.size() && t - q.front().first > 2) q.pop_front(); size_t n = 0; for (auto& x : q) n += x.second; return q.size() >= 15 && t - q.front().first > 1.6 && n >= q.size() * .85; };
             if (push(far_[i], !excused && !std::isnan(real) && c - real > .3) && !saidFar) { saidFar = true; e.report({ name, "hand-moved-in-game", "game:reach", "In the game a controller is farther out than the real one (long arms or an offset cheat)", .6, false, { {"inGame", fnum(c) + " m"}, {"real", fnum(real) + " m"} }, {}, {} }); }
@@ -43,6 +44,7 @@ struct GameLink : Module {
             if (!connected) { GetOverlappedResult(pipe, &ov, &got, FALSE); ULONG pid = 0; GetNamedPipeClientProcessId(pipe, &pid); if (pid != s.pid) { if (pid) e.report({ name, "fake-guard", fmt("program:%lu", pid), "Another program pretended to be the in-game guard", .7, false, { {"program", U(processPath(pid))} }, {}, {} }); DisconnectNamedPipe(pipe); listen(); break; } connected = true; live().guardConnected = true; buf.clear(); watch.clear(); lastBeat = nowSeconds(); }
             else { if (!GetOverlappedResult(pipe, &ov, &got, FALSE) || !got) { DisconnectNamedPipe(pipe); live().guardConnected = false; listen(); break; } buf.append(rb, got); if (buf.size() > (1 << 20)) buf.clear(); for (size_t i; (i = buf.find('\n')) != std::string::npos;) { line(e, buf.substr(0, i)); buf.erase(0, i + 1); } }
             ov = {}; ov.hEvent = ev; ResetEvent(ev); if (!ReadFile(pipe, rb, sizeof rb, nullptr, &ov) && GetLastError() != ERROR_IO_PENDING) { DisconnectNamedPipe(pipe); live().guardConnected = false; listen(); } }
+        if (hello && !stood) { stood = true; guard::standDown(s.app.dir); }      // loaded: should the PC lose power now, the game still starts normally next time
         outside(e, s); double t = nowSeconds(); if (player && !saidTags && s.age() > 30 && tagHooks >= 0) { saidTags = true; e.info(name, "tag-check", tagHooks ? fmt("The impossible-tag check is attached to %d game method(s)", tagHooks) : std::string("The impossible-tag check could not attach: the tag methods were not found in this build")); } if (!hello && s.age() > 90 && !saidLate) { saidLate = true; e.report({ name, "guard-missing", "protection:guard", "The in-game guard never started, so in-game protection is off for this match", .6, false, {}, {}, {} }); }
         if (hello && !quit && t - lastBeat > 20 && s.alive() && !saidQuiet) { saidQuiet = true; e.report({ name, "guard-silenced", "protection:guard", "The in-game guard stopped answering while the game kept running", .75, false, {}, {}, {} }); } else if (hello && t - lastBeat < 5) saidQuiet = false;
         auto& l = live(); std::string d = !hello ? "Waiting for the game to load the guard" : fmt("Connected · %d values put back · %d moves undone · %d tags dropped", (int)l.valuesReverted, (int)l.movesUndone, (int)l.tagsBlocked) + (player && tagHooks == 0 ? " · tag check unavailable on this build" : "") + (missing.empty() ? "" : " · not found: " + missing); e.detail(*this, d, hello && (!missing.empty() || !l.guardConnected));

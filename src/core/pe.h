@@ -32,4 +32,8 @@ struct Clr {
 /// Returns "" when acceptable, otherwise the reason it is not.
 std::string loaderPatchProblem(const Clr& trusted, const Clr& loaded);
 std::string loaderHelperProblem(const Clr& c, size_t size);
+/// What an assembly that exists only in memory is. The memory manager leaves half-overwritten copies of honest files lying
+/// around, so something that is recognisably a copy of one is shown to a person and never closes the game.
+struct MemoryAssembly { enum Kind { Fine, Copy, Foreign } kind = Foreign; std::string why; };
+MemoryAssembly judgeMemoryAssembly(const Clr& loaded, size_t size, const Clr* trusted, bool loaderInstalled);
 }

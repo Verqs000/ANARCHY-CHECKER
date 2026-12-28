@@ -53,6 +53,7 @@ public:
     void detail(Module& m, std::string text, bool degraded = false);
     Level verdict() const { return (Level)verdict_.load(); } std::string endReason() const { std::lock_guard l(m_); return endReason_; }
     std::vector<ModuleStatus> status() const; double cpuPercent() const { return cpu_; } u32 gamePid() const { return pid_; }
+    std::function<void(const Session&)> ended;              // called once the game is closed and the protections are off
     bool enforce = true;                                    // only the test program changes this
 private:
     void loop(); void finish(); mutable std::mutex m_; struct Subject { std::map<std::string, Signal> kinds; Level level = Level::Info; std::set<std::string> remedied; };

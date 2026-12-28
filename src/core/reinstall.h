@@ -32,6 +32,8 @@ struct Outcome { bool ok = false; std::string message; size_t removed = 0; u64 b
 Outcome deepUninstall(const Plan& plan, const Places& p, const Hooks& h);
 /// Asks Steam to install the app, waits for it and compares every file with Steam's own list.
 Outcome freshInstall(App app, const Places& p, const Hooks& h);
+/// Makes Gorilla Tag start again: takes the guard out, puts quarantined game files back and lets Steam repair what is damaged.
+Outcome repair(const Places& p, const Hooks& h);
 
 /// Deletes a file or folder. A link is removed, never what it points to. Returns false and lists what is left when something is in use.
 bool removeTree(const std::wstring& path, size_t& files, u64& bytes, std::vector<std::wstring>& left);
