@@ -1,1 +1,1 @@
-689eae260da72833c7f8d1cdec7e30e25a90147261885d4b956f3668aad0cdcc  AnarchyChecker.exe
+31f71d40b325b0ad724608edc71fd1f1b097cf0bc9f4d2a905624d555cd1b08d  AnarchyChecker.exe
