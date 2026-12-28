@@ -9,24 +9,25 @@ using UnityEngine;
 
 namespace Anarchy.Guard
 {
-    [BepInPlugin("anarchy.guard", "Anarchy Guard", "3.0.0")]
+    [BepInPlugin("anarchy.guard", "Anarchy Guard", "3.1.0")]
     [DefaultExecutionOrder(32000)]                   // after the game and after anything else that moves the player
     public sealed class Plugin : BaseUnityPlugin
     {
         const BindingFlags All = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        static Plugin _me; Link _link; readonly Game _game = new Game(); readonly ValueLock _values = new ValueLock(); readonly PlayspaceLeash _leash = new PlayspaceLeash(); readonly MovementBudget _budget = new MovementBudget();
+        static Plugin _me; Link _link; readonly Game _game = new Game(); readonly ValueLock _values = new ValueLock(); readonly PlayspaceLeash _leash = new PlayspaceLeash(); readonly MovementBudget _budget = new MovementBudget(); readonly Forecast _forecast = new Forecast(); readonly LaunchRule _launch = new LaunchRule();
         Harmony _harmony; readonly List<MethodBase> _tagMethods = new List<MethodBase>(); bool _tagSearched;
-        int _moves, _tags, _psa; float _nextBeat, _nextSlow, _nextMotion, _nextTrail; readonly Vec[] _hands = new Vec[2]; Vec _headLocal; bool _haveLast; Component _boundTo;
+        int _moves, _tags, _psa; float _nextBeat, _nextSlow, _nextMotion, _nextTrail; readonly Vec[] _hands = new Vec[2]; readonly bool[] _hadHand = new bool[2]; Vec _headLocal, _headWorld, _walk; bool _walking; Transform _headFrom; bool _haveLast; Component _boundTo;
         readonly Dictionary<string, float> _said = new Dictionary<string, float>(); Vector3 _gravity; bool _haveGravity;
         readonly List<Component> _rigs = new List<Component>(); readonly Dictionary<Component, Trail> _trails = new Dictionary<Component, Trail>(); readonly Trail _self = new Trail();
 
+        static string N3(Vec v) => v.X.ToString("0.###", CultureInfo.InvariantCulture) + " " + v.Y.ToString("0.###", CultureInfo.InvariantCulture) + " " + v.Z.ToString("0.###", CultureInfo.InvariantCulture);
         static string N(double d) => d.ToString("0.####", CultureInfo.InvariantCulture);
         static Vec V(Vector3 v) => new Vec(v.x, v.y, v.z); static Vector3 U(Vec v) => new Vector3((float)v.X, (float)v.Y, (float)v.Z);
 
         void Awake()
         {
             _me = this; DontDestroyOnLoad(gameObject); gameObject.hideFlags = HideFlags.HideAndDontSave;
-            _link = new Link("H\t3.0.0\t" + Link.Clean(Application.version) + "\t" + Link.Clean(Application.unityVersion));
+            _link = new Link("H\t3.1.0\t" + Link.Clean(Application.version) + "\t" + Link.Clean(Application.unityVersion));
         }
         void Say(string kind, double weight, string text, string extra = "", float every = 20f)
         {
@@ -71,7 +72,7 @@ namespace Anarchy.Guard
                 float now = Time.realtimeSinceStartup;
                 if (now >= _nextBeat) { _nextBeat = now + 1f; _link.Send("B", _values.Reverted.ToString(), _moves.ToString(), _tags.ToString(), N(_leash.TotalUndone), _game.Player != null ? "1" : "0", _tagMethods.Count.ToString(), string.Join(",", _game.Missing)); }
                 if (!_game.Ready()) { _haveLast = false; return; }
-                if (!ReferenceEquals(_boundTo, _game.Player)) { _boundTo = _game.Player; BindValues(); _leash.Reset(); _budget.Reset(); _haveLast = false; }
+                if (!ReferenceEquals(_boundTo, _game.Player)) { _boundTo = _game.Player; BindValues(); _leash.Reset(); _budget.Reset(); _forecast.Reset(); _launch.Reset(); _haveLast = false; }
                 KeepValues(); Move(now); if (now >= _nextTrail) { _nextTrail = now + 0.05f; Trails(now); } if (now >= _nextSlow) { _nextSlow = now + 5f; Slow(); }
             }
             catch (Exception e) { Say("guard-error", 0, "The in-game guard hit an error", e.GetType().Name + ": " + e.Message, 30f); }
@@ -80,18 +81,32 @@ namespace Anarchy.Guard
         {
             var body = _game.Body; var head = _game.Head; var root = _game.Player.transform; if (body == null || head == null) return; double scale = Math.Max(0.1, root.lossyScale.x), dt = Time.deltaTime; if (dt <= 0) return;
             // Positions inside the play space: what the headset and controllers really did, without the player moving in the world.
-            var cam = Camera.main != null ? Camera.main.transform : head; Vec headLocal = V(cam.parent != null ? cam.localPosition : root.InverseTransformPoint(cam.position)); double hand = 0;
-            for (int i = 0; i < 2; i++) { var c = _game.Controller(i); if (c == null) continue; Vec p = V(c.parent != null ? c.localPosition : root.InverseTransformPoint(c.position)); if (_haveLast) hand = Math.Max(hand, (p - _hands[i]).Length); _hands[i] = p; }
-            double headMove = _haveLast ? (headLocal - _headLocal).Length : 0; _headLocal = headLocal; bool first = !_haveLast; _haveLast = true; if (first) return;
+            var cam = Camera.main != null && Camera.main.transform.IsChildOf(root) ? Camera.main.transform : head; var frame = cam.parent != null ? cam.parent : root; var steps = new Vec[2]; var speeds = new double[2]; var palms = new Transform[2]; Vec headLocal = V(cam.parent != null ? cam.localPosition : root.InverseTransformPoint(cam.position)); double hand = 0;
+            // Turning with the stick swings the player's root around the head, and leaning moves the head but not the player. So the
+            // body's step is what the head did in the world minus what it did in the room.
+            Vec room = V(frame.TransformVector(U(headLocal - _headLocal))), walked = V(cam.position) - _headWorld - room;
+            for (int i = 0; i < 2; i++) { var c = palms[i] = _game.Controller(i); if (c == null) continue; var w = V(_game.Palm(i, c)); if (_haveLast && _hadHand[i]) { steps[i] = w - _hands[i] - walked; double d = steps[i].Length / scale; hand = Math.Max(hand, d); speeds[i] = d / dt; } }
+            double headMove = _haveLast ? (headLocal - _headLocal).Length : 0; _headLocal = headLocal; bool first = !_haveLast || _headFrom != cam; _haveLast = true; _headFrom = cam;
+            void Remember() { _headWorld = V(cam.position); for (int i = 0; i < 2; i++) { _hadHand[i] = palms[i] != null; if (_hadHand[i]) _hands[i] = V(_game.Palm(i, palms[i])); } }
+            if (first) { if (!_walking) { _walk = V(root.position); _walking = true; } Remember(); return; }
+            _walk += walked;
 
             Vec over = _leash.Step(now, dt, headLocal);
-            if (over.Length > 1e-5) { var frame = cam.parent != null ? cam.parent : root; Shift(body, root, -(frame.TransformVector(U(over)))); _psa++; if (_leash.TotalUndone > 0.5) Say("play-space-abuse", _leash.TotalUndone > 5 ? 0.6 : 0.3, "Moving with the play space was undone", N(_leash.TotalUndone) + " m in total"); }
+            if (over.Length > 1e-5) { Shift(body, root, -(frame.TransformVector(U(over)))); _psa++; if (_leash.TotalUndone > 0.5) Say("play-space-abuse", _leash.TotalUndone > 5 ? 0.6 : 0.3, "Moving with the play space was undone", N(_leash.TotalUndone) + " m in total"); }
 
             float cap = 0; foreach (var w in _watch) if (w.name == "maxJumpSpeed") cap = (float)w.get(); double mult = 1; foreach (var w in _watch) if (w.name.EndsWith("umpMultiplier", StringComparison.Ordinal)) mult = Math.Max(mult, w.get()); if (cap <= 0) cap = (float)Rules.MaxJumpSpeed;
-            var r = _budget.Step(new MoveInput { Time = now, Dt = dt, Scale = scale, Body = V(root.position), Velocity = V(_game.Velocity(body)), HandTravel = hand, HeadTravel = headMove, Excused = _game.Excused || body.isKinematic, SpeedCap = cap * mult });
+            bool known = _game.TouchKnown, left = known && _game.Touching(0), right = known && _game.Touching(1), excused = _game.Excused || body.isKinematic;
+            var m = new MoveInput { Time = now, Dt = dt, Scale = scale, Body = _walk, Velocity = V(_game.Velocity(body)), HandTravel = hand, HeadTravel = headMove, Excused = excused, SpeedCap = cap * mult, TouchKnown = known, TouchLeft = left, TouchRight = right, LeftStep = steps[0], RightStep = steps[1], Multiplier = mult };
+            var raw = m; bool saw = _forecast.Blind; var ahead = _forecast.Step(m); if (ahead.Length > 0) { Shift(body, root, -U(ahead)); _walk -= ahead; _moves++; m.Body = _walk; Say("ahead-of-forecast", Often(now) > Rules.ManyMoves ? 0.7 : 0.35, "The body got ahead of where its speed and hands put it; that part was undone", N(ahead.Length) + " m", 5f); }
+            if (_launch.Step(m, Math.Max(speeds[0], speeds[1]), out var slower)) { double was = m.Velocity.Flat; _game.SetVelocity(body, U(slower)); _forecast.Slowed(slower); m.Velocity = slower; _moves++; Say("launch-boost", Often(now) > Rules.ManyMoves ? 0.7 : 0.45, "A push came out much faster than the hand that made it and was slowed down", N(was) + " -> " + N(slower.Flat) + " m/s", 5f); }
+            var r = _budget.Step(m); if (r.Undo.Length > 0) _forecast.Moved(r.Undo * -1); if (r.ClampVelocity) _forecast.Slowed(r.Velocity);
+            if (_forecast.Blind && !saw) Say("forecast-off", 0, "The game does not report hand contact the way it used to, so the exact movement forecast is off. The coarser checks stay on");
             if (r.ClampVelocity) { _game.SetVelocity(body, U(r.Velocity)); _moves++; Often(now); Say("speed-boost", 0.45, "A burst of speed no push could give was removed", "", 5f); }
-            if (r.Undo.Length > 0) { Shift(body, root, -U(r.Undo)); _moves++; Say("pull-mod", Often(now) > Rules.ManyMoves ? 0.7 : 0.4, "Movement nothing in the game caused was undone (pull mod, fly or speed)", N(r.Undo.Length) + " m", 5f); }
+            if (r.Undo.Length > 0) { Shift(body, root, -U(r.Undo)); _walk -= r.Undo; _moves++; Say("pull-mod", Often(now) > Rules.ManyMoves ? 0.7 : 0.4, "Movement nothing in the game caused was undone (pull mod, fly or speed)", N(r.Undo.Length) + " m", 5f); }
             if (r.Teleport) Say("teleport", 0, "The player jumped to another place", "", 5f);
+            // What the body did before anything was corrected, and the correction. The checker records it and judges it by itself.
+            _link.Send("F", Link.Clock.ToString("0.0000", CultureInfo.InvariantCulture), N3(raw.Body), N3(_walk - raw.Body), N3(raw.Velocity), N(Math.Max(speeds[0], speeds[1])), known && !_forecast.Blind ? ((left ? 1 : 0) | (right ? 2 : 0)).ToString() : "-1", excused || r.Teleport ? "1" : "0", N(mult), N(scale));
+            Remember();
             { var hp = V(head.position); double G(Transform x) => x == null ? double.NaN : (V(x.position) - hp).Length / scale; _link.Send("P", Link.Clock.ToString("0.00000", CultureInfo.InvariantCulture), N(G(_game.Controller(0))), N(G(_game.Controller(1)))); }
             if (now >= _nextMotion) { _nextMotion = now + 0.1f; var hp = head.position; string D(Transform x) => x == null ? "" : N((x.position - hp).magnitude / scale); _link.Send("M", D(_game.Controller(0)), D(_game.Controller(1)), D(_game.Follower(0)), D(_game.Follower(1)), N(V(_game.Velocity(body)).Flat), N(cap * mult), N(scale), _game.Excused ? "1" : "0"); }
         }

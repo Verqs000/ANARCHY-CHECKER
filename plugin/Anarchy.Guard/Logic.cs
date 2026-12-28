@@ -12,6 +12,7 @@ namespace Anarchy.Guard
         public static Vec operator +(Vec a, Vec b) => new Vec(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
         public static Vec operator -(Vec a, Vec b) => new Vec(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
         public static Vec operator *(Vec a, double k) => new Vec(a.X * k, a.Y * k, a.Z * k);
+        public double Dot(Vec o) => X * o.X + Y * o.Y + Z * o.Z;
         public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
         public double Flat => Math.Sqrt(X * X + Z * Z);
         public Vec Level => new Vec(X, 0, Z);
@@ -27,6 +28,12 @@ namespace Anarchy.Guard
         public const double FrameSlack = 0.025, BucketLimit = 0.08, BucketDrain = 0.12, TeleportStep = 3.0;
         // Ceilings the game itself uses in its fastest mode. The live value from the game's own speed method wins when higher.
         public const double MaxJumpSpeed = 8.5, MaxJumpMultiplier = 1.3, BurstOverCap = 1.5;
+        // Forecast: where the body must be, from its speed and the hands that hold on. What is ahead of that may add up to
+        // ForecastSlack; ForecastDrain of it is forgiven each second, so rounding never builds up and a steady cheat does.
+        public const double ForecastSlack = 0.10, ForecastSlackTouch = 0.12, ForecastDrain = 0.15, ForecastLag = 0.02, ForecastCredit = 0.06;
+        // A push gives the body the speed of the hand times the game's multiplier. In a recorded scrim (15,500 pushes, 8 players)
+        // 99 of 100 stayed below that. Only clearly more, again and again and in different places, is slowed down.
+        public const double LaunchMargin = 1.5, LaunchSpot = 3.0, LaunchMemory = 60; public const int LaunchFree = 2;
         // Tags. A touching hand is well under a metre from the middle of the other player; the rest is room for lag.
         // Checked against 37 player tags in a recorded 41-minute scrim: none is refused, the closest has 0.4 m to spare.
         // Corrections in ten minutes before they count as strong evidence. The busiest player in that scrim needed about 30.
@@ -77,8 +84,11 @@ namespace Anarchy.Guard
         public double HeadTravel;           // how far the head moved in the play space this frame
         public bool Excused;                // sliding, water, climbing, boosted, on something that moves, hoverboard ...
         public double SpeedCap;             // the game's own jump speed x multiplier right now
+        public bool TouchKnown, TouchLeft, TouchRight;   // whether the game says a hand holds on to something
+        public Vec LeftStep, RightStep;     // how each controller moved relative to the body this frame, in world directions
+        public double Multiplier;           // the game's jump multiplier, 0 = unknown
     }
-    public struct MoveResult { public Vec Undo; public bool ClampVelocity; public Vec Velocity; public bool Teleport; public string Why; }
+    public struct MoveResult { public Vec Undo; public bool ClampVelocity; public Vec Velocity; public bool Teleport; public string Why; public double Ahead; }
 
     /// <summary>
     /// A body moves because of its velocity, or because a hand pushes it, or because the head moved. Pull mods, speed and fly
@@ -117,6 +127,77 @@ namespace Anarchy.Guard
         }
         void Keep(Vec b, Vec v) { _body = b; _velocity = v; }
         public void Reset() { _have = false; _bucket = 0; }
+    }
+
+    /// <summary>
+    /// Predicts each step of the body and compares. In the air only its own speed can move it, so even a centimetre a frame
+    /// shows up. While a hand holds on, the body goes exactly as far as that hand pulls it, and in that direction.
+    /// </summary>
+    public sealed class Forecast
+    {
+        Vec _body, _velocity; bool _have; double _ahead, _quiet, _recent, _blind, _seenTouch = double.NegativeInfinity, _lastTouch = double.NegativeInfinity;
+        public double Ahead => _ahead;
+        /// <summary>True once the game reported "no contact" while the body clearly followed a hand. Then this check stands down.</summary>
+        public bool Blind { get; private set; }
+        /// <returns>How much of this step has to be taken back.</returns>
+        public Vec Step(MoveInput m)
+        {
+            Vec none = default; if (!m.Body.Finite || !m.Velocity.Finite || !m.LeftStep.Finite || !m.RightStep.Finite) { _have = false; return none; }
+            if (m.TouchLeft || m.TouchRight) _seenTouch = _lastTouch = m.Time; if (m.Excused) _quiet = m.Time + 0.5;
+            if (!_have || m.Dt <= 0 || m.Dt > 0.1) { _have = true; _ahead = 0; _recent = m.Velocity.Length; Keep(m.Body, m.Velocity); return none; }
+            Vec step = m.Body - _body; double moved = step.Length, scale = Math.Max(0.1, m.Scale), speed = Math.Max(_velocity.Length, m.Velocity.Length);
+            _recent = Math.Max(speed, _recent - 4 * m.Dt);           // a landing does not wipe out the rounding of the flight before it
+            // The game's word about contact is used only while it proves to be alive.
+            if (Blind || !m.TouchKnown || m.Time - _seenTouch > 30 || m.Time < _quiet || moved > Rules.TeleportStep * Math.Max(1, scale)) { _ahead = 0; Keep(m.Body, m.Velocity); return none; }
+            bool touch = m.Time - _lastTouch < 0.05; double can = 0;
+            if (moved > 1e-6)
+            {
+                Vec way = step * (1 / moved); can = Math.Max(_velocity.Dot(way), m.Velocity.Dot(way)) * m.Dt;
+                if (touch)
+                {
+                    double l = -m.LeftStep.Dot(way), r = -m.RightStep.Dot(way); double hand = Math.Max(l, r) * 1.08;      // both hands: the game takes the middle, never more than the larger
+                    can = Math.Max(can, Math.Max(hand, 0) + 0.002 * scale);
+                }
+                can = Math.Max(can, 0) + m.HeadTravel * scale * 0.1;
+                if (!touch && moved - can > 0.01 * scale && ((step + m.LeftStep).Length < 0.25 * moved || (step + m.RightStep).Length < 0.25 * moved)) { if (++_blind > 40) { Blind = true; _ahead = 0; Keep(m.Body, m.Velocity); return none; } } else _blind = Math.Max(0, _blind - 0.02);
+            }
+            else can = touch ? 0 : speed * m.Dt;                    // physics runs on its own beat: no step now means two in a later frame
+            double change = moved - can; if (touch) change = Math.Max(change, -0.5 * scale * m.Dt);       // a hand that slips must not refill the allowance
+            _ahead = Math.Max(-Rules.ForecastCredit * scale - _recent * 0.012, _ahead + change - Rules.ForecastDrain * scale * m.Dt);
+            double limit = (touch ? Rules.ForecastSlackTouch : Rules.ForecastSlack) * scale + _recent * Rules.ForecastLag; Vec undo = none;
+            if (_ahead > limit && moved > 1e-6) { double back = Math.Min(moved, _ahead - limit); undo = step * (back / moved); _ahead -= back; }
+            Keep(m.Body - undo, m.Velocity); return undo;
+        }
+        /// <summary>Tells the forecast that the guard itself moved or slowed the body after <see cref="Step"/>.</summary>
+        public void Moved(Vec by) { _body += by; }
+        public void Slowed(Vec v) { _velocity = v; }
+        void Keep(Vec b, Vec v) { _body = b; _velocity = v; }
+        public void Reset() { _have = false; _ahead = _blind = 0; Blind = false; }
+    }
+
+    /// <summary>
+    /// Compares the speed after a push with the hand that pushed. A place in the map that throws players does it in one spot; a
+    /// speed boost does it wherever the player goes, so only the latter is slowed down.
+    /// </summary>
+    public sealed class LaunchRule
+    {
+        struct H { public double T, V, B; } readonly Queue<H> _h = new Queue<H>(); readonly List<KeyValuePair<double, Vec>> _spots = new List<KeyValuePair<double, Vec>>(); double _quiet, _last, _fair; bool _have;
+        public int Count { get; private set; }
+        /// <param name="hand">Speed of the faster controller relative to the body.</param>
+        /// <returns>True when the speed has to be lowered to <paramref name="want"/>.</returns>
+        public bool Step(MoveInput m, double hand, out Vec want)
+        {
+            want = m.Velocity; double now = m.Velocity.Flat; if (double.IsNaN(now) || double.IsInfinity(now) || double.IsNaN(hand)) return false; if (m.Excused) _quiet = m.Time + 0.5; bool was = _have; double before = _last, fair = _fair; _have = true; _last = now;
+            _fair = !was || m.Time < _quiet || now <= fair ? now : now - before < 0.5 ? fair + Math.Max(0, now - before) : now;      // speed that was earned; a boost does not earn the next one
+            double push = hand, had = 0; while (_h.Count > 0 && m.Time - _h.Peek().T > 0.35) _h.Dequeue(); foreach (var x in _h) { push = Math.Max(push, x.V); had = Math.Max(had, x.B); } bool full = _h.Count >= 6; _h.Enqueue(new H { T = m.Time, V = hand, B = _fair });
+            if (!was || !full || m.Time < _quiet || now - before < 0.5) return false;
+            double scale = Math.Max(1, m.Scale), most = Math.Max(had, Math.Max(push * scale, 0) * Math.Max(1.1, Math.Min(m.Multiplier, 2)) * 1.1) + Rules.LaunchMargin * scale; if (now <= most) return false; double earned = most - Rules.LaunchMargin * scale; _fair = earned; Amend(earned);
+            _spots.RemoveAll(s => m.Time - s.Key > Rules.LaunchMemory); bool here = false; foreach (var s in _spots) here |= (s.Value - m.Body).Length < Rules.LaunchSpot * scale; if (!here) _spots.Add(new KeyValuePair<double, Vec>(m.Time, m.Body)); Count++;
+            if (here || _spots.Count <= Rules.LaunchFree) return false;
+            double k = earned / now; want = new Vec(m.Velocity.X * k, m.Velocity.Y, m.Velocity.Z * k); _last = want.Flat; return true;
+        }
+        void Amend(double fair) { int n = _h.Count; for (int i = 0; i < n; i++) { var x = _h.Dequeue(); if (i == n - 1) x.B = fair; _h.Enqueue(x); } }
+        public void Reset() { _h.Clear(); _have = false; }
     }
 
     public enum LockKind { Fixed, Ceiling }

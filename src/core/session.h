@@ -26,6 +26,8 @@ std::string neededBy(const SteamApp& app, const std::wstring& path);
 std::string quarantineFile(const std::wstring& path, const std::string& reason); std::vector<Quarantined> quarantineList(); std::string restoreFile(const std::string& id);
 /// Starts the game through Steam (without administrator rights) and returns it as soon as the process exists.
 std::unique_ptr<Session> launchGame(const SteamApp& app, std::atomic<bool>& cancel, std::string& error);
+/// Movement recordings of the last matches, newest first. Written by the guard connection, about 8 MB an hour.
+std::wstring movementDir(); std::vector<std::wstring> movementRecords(); void trimMovement();
 std::string reportText(const Engine& e, const EventLog& log, const std::string& extra); std::wstring saveReport(const Engine& e, const EventLog& log, const std::string& extra);
 /// One zip with everything needed to look into a problem. Goes to `folder` (empty = the desktop); the Windows user and PC name are taken out.
 std::wstring exportTestPack(const Engine& e, const EventLog& log, const std::optional<PreLaunch>& checks, const std::string& scan, const std::string& notes, std::wstring folder, std::string& error);

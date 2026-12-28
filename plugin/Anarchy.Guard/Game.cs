@@ -18,6 +18,7 @@ namespace Anarchy.Guard
         public Type PlayerType, RigType, NetPlayerType, ManagerType;
         public Component Player;
         FieldInfo _left, _right, _headCollider; FieldInfo _hController, _hFollower; readonly List<Func<object, bool>> _excuses = new List<Func<object, bool>>();
+        MethodInfo _touching; FieldInfo _touchHand; readonly FieldInfo[] _touchBody = new FieldInfo[2]; FieldInfo _palm;
         FieldInfo _boostUntil; PropertyInfo _body; MethodInfo _speed; PropertyInfo _velocity;
         float _nextFind;
 
@@ -36,6 +37,10 @@ namespace Anarchy.Guard
             Missing.Clear();
             _left = Need(PlayerType.GetField("leftHand", All), "leftHand"); _right = Need(PlayerType.GetField("rightHand", All), "rightHand"); _headCollider = Need(PlayerType.GetField("headCollider", All), "headCollider");
             if (_left != null) { _hController = Need(_left.FieldType.GetField("controllerTransform", All), "controllerTransform"); _hFollower = _left.FieldType.GetField("handFollower", All); }
+            _touching = PlayerType.GetMethod("IsHandTouching", All, null, new[] { typeof(bool) }, null); if (_touching != null && _touching.ReturnType != typeof(bool)) _touching = null;
+            FieldInfo Flag(Type t, params string[] names) { foreach (var n in names) { var f = t.GetField(n, All); if (f != null && f.FieldType == typeof(bool)) return f; } return null; }
+            if (_left != null) { _touchHand = Flag(_left.FieldType, "isColliding", "wasColliding"); _palm = _left.FieldType.GetField("handOffset", All); if (_palm != null && _palm.FieldType != typeof(Vector3)) _palm = null; }
+            _touchBody[0] = Flag(PlayerType, "wasLeftHandTouching", "wasLeftHandColliding"); _touchBody[1] = Flag(PlayerType, "wasRightHandTouching", "wasRightHandColliding"); if (!TouchKnown) Missing.Add("hand contact");
             _body = PlayerType.GetProperty("playerRigidBody", All); _boostUntil = PlayerType.GetField("boostEnabledUntilTimestamp", All);
             foreach (var n in new[] { "anyHandIsSliding", "headInWater", "bodyInWater", "isClimbing", "isHandHoldMoving", "isClimbableMoving", "teleportToTrain", "disableMovement", "inOverlay" }) { var f = PlayerType.GetField(n, All); if (f != null && f.FieldType == typeof(bool)) _excuses.Add(o => (bool)f.GetValue(o)); }
             foreach (var n in new[] { "IsBodySliding", "enableHoverMode", "InWater" }) { var p = PlayerType.GetProperty(n, All); if (p != null && p.PropertyType == typeof(bool) && p.CanRead) _excuses.Add(o => (bool)p.GetValue(o, null)); }
@@ -61,6 +66,14 @@ namespace Anarchy.Guard
         public Transform Head => (_headCollider?.GetValue(Player) as Component)?.transform;
         object Hand(int i) => (i == 0 ? _left : _right)?.GetValue(Player);
         public Transform Controller(int i) => Hand(i) is object h ? _hController?.GetValue(h) as Transform : null;
+        /// <summary>The game can say whether a hand holds on to something. Without that the forecast is off and the coarser check remains.</summary>
+        public bool TouchKnown => _touching != null || _touchHand != null || (_touchBody[0] != null && _touchBody[1] != null);
+        public bool Touching(int i)
+        {
+            try { if (_touching != null) return (bool)_touching.Invoke(Player, new object[] { i == 0 }); if (_touchHand != null) return Hand(i) is object h && (bool)_touchHand.GetValue(h); return _touchBody[i] != null && (bool)_touchBody[i].GetValue(Player); } catch { return false; }
+        }
+        /// <summary>The point of the hand that touches things, in the world.</summary>
+        public Vector3 Palm(int i, Transform c) { try { if (_palm != null && Hand(i) is object h) return c.position + c.rotation * (Vector3)_palm.GetValue(h); } catch { } return c.position; }
         public Transform Follower(int i) => Hand(i) is object h ? _hFollower?.GetValue(h) as Transform : null;
         public bool Excused { get { foreach (var e in _excuses) { try { if (e(Player)) return true; } catch { } } return _boostUntil != null && _boostUntil.GetValue(Player) is float f && f > Time.time; } }
 

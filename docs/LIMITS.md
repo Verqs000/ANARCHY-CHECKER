@@ -19,5 +19,9 @@ The in-game rules were replayed over one recorded scrim (41 minutes, 8 players, 
 
 - **Tags:** 37 player tags. The first limits refused one of them; the current limits refuse none. A tag from further away than about 2 m plus the lag allowance is still refused.
 - **Pull and speed rule:** seven of the eight players were corrected 6 to 15 times altogether. One was corrected 18 to 118 times, depending on the speed limit assumed. The recording cannot show whether that is style, network smoothing or a mod.
-- **Known gap:** pull mods that add a little per frame while the hands swing fast are mostly missed. In this test at 30 frames a second, about 9% of added 20 cm steps and 34% of 35 cm steps was undone.
+- **Speed boosts, live rule:** no real player was slowed down in 220 player-minutes. With every movement made 1.6 times as fast, most of the clearly too fast jumps were slowed; at 1.3 times almost none were.
+- **Speed boosts, whole-match rule:** the eight players measure 0.57 to 0.64 (usual) and 0.78 to 0.83 (fastest tenth) of hand speed. All stay clean. Made 1.3 times as fast, seven of the eight are flagged; at 1.4 times all eight; at 1.2 times none.
+- **Pull mods:** the recording does not say when a hand touches something, so the forecast was only tested on simulated play. There, 40 minutes of honest play is never touched, about 70% of a 5 cm per frame pull is undone and 88% of a 10 cm one. A 1 to 2 cm pull is mostly not undone; from 2 cm it shows in the whole-match rule.
+- **Not yet proven in the real game:** the forecast needs Gorilla Tag's own "hand is touching" state. If the game does not have it under a known name, or it turns out to be wrong, the forecast switches itself off, says so, and only the older, coarser rule stays (it undid about 9% of 20 cm steps and 34% of 35 cm steps at 30 frames a second).
+- **Few recordings:** all speed limits rest on one scrim. More players are needed before anyone is punished for a movement flag alone.
 - **Not covered by recordings:** predictions, raw controller reach, play space abuse, and anything that needs the real game running.

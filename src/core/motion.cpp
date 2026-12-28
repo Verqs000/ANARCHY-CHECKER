@@ -1,6 +1,7 @@
 #include "motion.h"
 #include "policy.h"
 #include <algorithm>
+#include <utility>
 namespace anarchy {
 static constexpr double kTau = 6.283185307179586;
 std::vector<Finding> TrackAnalyzer::add(double t, const Pose& head, const Pose (&hand)[2]) {
@@ -60,4 +61,48 @@ SpaceGuard::Out SpaceGuard::add(double t, V3 o, double yaw) {
     else if (burst_ < 0 && t - bursts_.back() > 60) { good_ = o; goodYaw_ = yaw; bursts_.clear(); }   // it stayed put: accept the new place
     return {};
 }
+
+// ---- body movement over a whole match ----
+static double quantile(const std::deque<double>& d, double q) { if (d.empty()) return NAN; std::vector<double> v(d.begin(), d.end()); auto i = v.begin() + std::min(v.size() - 1, (size_t)(q * v.size())); std::nth_element(v.begin(), i, v.end()); return *i; }
+static void keep(std::deque<double>& d, double v) { d.push_back(v); if (d.size() > 400) d.pop_front(); }
+void MoveMeter::endPush() { if (pN_ >= 3 && pCan_ > .15) keep(pull, pBody_ / pCan_); pN_ = 0; pBody_ = pCan_ = 0; }
+void MoveMeter::endFlight(const BodyFrame& f) {
+    double T = f.t - fT_, way = (path_ - fP_).flat(); if (fT_ >= 0 && T >= .35 && way / T > 2) { double g = (fV_.y - f.vel.y) / T; if (std::fabs(path_.y - fP_.y) > .15) keep(gravity, g); keep(gain, fTop_ - fV_.flat()); if (T > 2.5 && std::fabs(g) < 2) floating++; } fT_ = -1;
+}
+void MoveMeter::add(const BodyFrame& f) {
+    if (!f.pos.finite() || !f.vel.finite() || !f.fix.finite() || !std::isfinite(f.t + f.hand + f.mult + f.scale)) return;
+    frames++; double dt = f.t - last_.t, fix = f.fix.len(), scale = std::max(.1, f.scale); if (fix > 1e-4) { corrected++; undone += fix; rowFix_ += fix; } if (f.excused) quiet_ = f.t + .5; topSpeed = std::max(topSpeed, f.vel.flat()); mult_ = std::max(1., f.mult);
+    V3 step = f.pos - last_.pos - last_.fix; bool broken = !have_ || dt <= 0 || dt > .1 || step.len() > 1 || f.t < quiet_; if (!have_ || dt > 0) { last_ = f; } else return; have_ = true;
+    if (broken) { pN_ = 0; pBody_ = pCan_ = 0; fT_ = -1; b_.clear(); binN_ = 0; binHand_ = 0; binT_ = f.t; path_ = {}; }
+    else {
+        path_ = path_ + step; double before = prev_.len();
+        // While a hand holds on, the body travels as far as the hand pulls, or keeps the speed it had.
+        if (f.touch > 0) { pN_++; pBody_ += step.len(); pCan_ += std::max({ f.hand * scale, before, 0. }) * dt; } else endPush();
+        // In the air there is only gravity. A landing or a wall ends the flight.
+        bool bump = f.vel.y - prev_.y > .8; if (f.touch == 0 && !bump) { if (fT_ < 0) { fT_ = f.t; fV_ = f.vel; fP_ = path_; fTop_ = f.vel.flat(); } fTop_ = std::max(fTop_, f.vel.flat()); } else { if (fT_ >= 0) { BodyFrame e = f; e.vel = prev_; e.t = f.t - dt; endFlight(e); } fT_ = -1; }
+    }
+    prev_ = f.vel; binHand_ += f.hand; binN_++;
+    if (f.t - binT_ < 1 / 30.) return;
+    if (rows_.size() < (4u << 20)) rows_ += fmt("%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.3f\r\n", f.t, f.pos.x, f.pos.y, f.pos.z, f.vel.x, f.vel.y, f.vel.z, f.hand, f.touch, f.excused, rowFix_); rowFix_ = 0;
+    b_.push_back({ f.t, path_, binHand_ / binN_ * scale }); binT_ = f.t; binHand_ = 0; binN_ = 0; if (b_.size() > 13) b_.pop_front(); if (b_.size() < 13) return;
+    // A launch: the body is suddenly faster and at its peak. Compared with the fastest the hands were just before, the way it was
+    // measured on the recorded scrim.
+    auto v = [&](size_t i) { return (b_[i + 1].p - b_[i - 1].p) * (1 / (b_[i + 1].t - b_[i - 1].t)); }; const size_t i = 10; double now = v(i).flat(), low = 1e9, h = 0; if (now < 3 || now < v(i - 1).flat() || now < v(i + 1).flat() || b_[i].t - lastLaunch_ < .2) return;
+    for (size_t j = i - 6; j < i; j++) low = std::min(low, v(j).flat()); if (now - low < 2) return; for (size_t j = i - 9; j <= i; j++) h = std::max(h, b_[j].hand); lastLaunch_ = b_[i].t; keep(launch, v(i).len() / std::max(.5, h));
+}
+std::vector<Finding> MoveMeter::check() {
+    std::vector<Finding> out; auto say = [&](int i, bool bad, const char* kind, const char* text, double w, Evidence ev) { if (bad && !said_[i]) { said_[i] = true; out.push_back({ kind, "game:movement", text, w, std::move(ev) }); } };
+    double p = quantile(pull, .5), l = quantile(launch, .5), l9 = quantile(launch, .9), k = std::max(1., mult_ / 1.3); auto n = [](size_t x) { return std::to_string(x); };
+    say(0, pull.size() >= 60 && p > 1.12, "pull-pattern", "Over many pushes the body travels farther than the hands pull it (small pull mod)", .5, { {"body per hand distance", fmt("%.2f, normal is up to 1.0", p)}, {"pushes", n(pull.size())} });
+    // Limits: eight players in a recorded scrim measure 0.57 to 0.64 and 0.78 to 0.83 with this very code.
+    say(1, launch.size() >= 100 && (l > .82 * k || l9 > 1.05 * k), "boost-pattern", "Over many jumps the body leaves faster than the hands explain (small speed boost)", .5, { {"usual", fmt("%.2f of hand speed, recorded players 0.57 to 0.64", l)}, {"fastest tenth", fmt("%.2f, recorded players 0.78 to 0.83", l9)}, {"jumps", n(launch.size())} });
+    say(2, gravity.size() >= 15 && quantile(gravity, .5) < 6.5, "low-gravity", "The player falls slower than gravity allows", .4, { {"measured", fmt("%.1f m/s2, normal is 9.8", quantile(gravity, .5))}, {"flights", n(gravity.size())} });
+    say(3, gain.size() >= 15 && quantile(gain, .5) > 2.5, "air-speed", "The player keeps getting faster in the air without touching anything", .4, { {"usual gain", fmt("%.1f m/s", quantile(gain, .5))}, {"flights", n(gain.size())} });
+    say(4, floating >= 5, "floating", "The player keeps gliding for seconds without falling or touching anything", .4, { {"times", std::to_string(floating)} }); return out;
+}
+std::string MoveMeter::summary() const {
+    auto f = [](double v) { return std::isnan(v) ? std::string("not measured") : fmt("%.2f", v); };
+    return fmt("%d frames, top speed %.1f m/s, %d corrected (%.1f m). ", frames, topSpeed, corrected, undone) + fmt("Pushes %zu: body per hand distance ", pull.size()) + f(quantile(pull, .5)) + fmt(". Jumps %zu: speed per hand speed ", launch.size()) + f(quantile(launch, .5)) + ", fastest tenth " + f(quantile(launch, .9)) + fmt(". Flights %zu: gravity ", gravity.size()) + f(quantile(gravity, .5)) + ", speed gained " + f(quantile(gain, .5)) + fmt(", floating %d", floating);
+}
+std::string MoveMeter::takeRows() { return std::exchange(rows_, {}); }
 }

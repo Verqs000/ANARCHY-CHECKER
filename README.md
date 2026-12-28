@@ -25,6 +25,19 @@ ahead or inflates controller speed), and the hands inside Gorilla Tag compared w
 lead, so the last two only report clearly more than that. One extra frame (about 7-14 ms) added outside the settings is too small to
 tell from normal lead.
 
+## Movement forecast
+Pull mods, speed boosts and fly cheats are looked for three times, by comparing where the body is with where its speed and the
+player's hands should have put it.
+
+1. **Live, every frame (guard).** In the air only the body's own speed can move it; while a hand holds on, it goes as far as that hand
+   pulls. What is ahead of that is moved back. A push that comes out much faster than the hand is slowed down.
+2. **Over the match (checker).** Honest players move with nearly the same relation between hand and body. The checker measures it over
+   dozens of pushes, jumps and flights, which shows cheats too small to see in one frame, low gravity and gliding.
+3. **Afterwards.** Each match leaves a recording (`movement/*.csv` in the data folder, about 30 rows a second). Its hash is in the sealed
+   log, the deep scan reports edited or unusual ones, and the test pack contains the last four.
+
+These flag a player for a person to look at. They never close the game by themselves.
+
 ## Build
     cmake -G Ninja -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw.cmake    # on Linux; leave the last option out on Windows
     cmake --build build
