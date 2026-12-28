@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "core/session.h"
+#include "core/reinstall.h"
 #include "core/live.h"
 #include "core/policy.h"
 #include "core/vrclient.h"
@@ -80,13 +81,53 @@ void eventsPage() {
     if (ImGui::BeginTable("ev", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg, { 0, ImGui::GetContentRegionAvail().y })) { ImGui::TableSetupScrollFreeze(0, 1); ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, px(100)); ImGui::TableSetupColumn("What happened", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("When (UTC)", ImGuiTableColumnFlags_WidthFixed, px(150)); ImGui::TableHeadersRow(); int id = 0; for (auto i = A->events.rbegin(); i != A->events.rend(); ++i) { auto& e = *i; if ((int)e.level < min) continue; ImGui::PushID(id++); ImGui::TableNextRow(); ImGui::TableNextColumn(); text(fBody, levelColor(e.level), levelName(e.level)); ImGui::TableNextColumn(); wrap(kText, e.summary); if (!e.action.empty()) wrap(kBlueHi, e.action, fSmall); if (!e.evidence.empty() && ImGui::TreeNode("Details")) { for (auto& [k, x] : e.evidence) wrap(kDim, k + ": " + x, fSmall); ImGui::TreePop(); } ImGui::TableNextColumn(); text(fSmall, kDim, timeText(e.time).c_str()); ImGui::PopID(); } ImGui::EndTable(); }
 }
 void quarantine() { title("Quarantine", "Files that were moved out of the game folder. They are stored so they cannot run, and can be put back."); static double next = 0; static std::string err; if (nowSeconds() > next) { A->vault = quarantineList(); next = nowSeconds() + 2; } if (!err.empty()) wrap(kBad, err); if (A->vault.empty()) { card("e"); wrap(kDim, "Nothing is in quarantine."); endCard(); } for (auto& q : A->vault) { card(q.id.c_str()); text(fBold, kText, q.original.substr(q.original.find_last_of('\\') + 1).c_str()); wrap(kDim, q.original + "\n" + q.reason + " · " + timeText(q.time) + " UTC", fSmall); ImGui::BeginDisabled(A->engine.running()); if (button(("Put back##" + q.id).c_str())) { err = restoreFile(q.id); next = 0; } ImGui::EndDisabled(); endCard(); } }
+std::string sizeText(u64 b) { return b >= 1u << 30 ? fmt("%.1f GB", b / 1073741824.0) : b >= 1u << 20 ? fmt("%.0f MB", b / 1048576.0) : fmt("%.0f KB", std::ceil(b / 1024.0)); }
+struct CleanState { bool pick[2] = { true, false }, again = true; std::vector<clean::Plan> plans; std::vector<std::string> results; std::vector<bool> good; } C;   // lists are guarded by App::m
+void cleanRun(std::vector<clean::Plan> plans, bool again) {
+    A->run([plans, again] {
+        auto places = clean::Places::thisPc(); auto hooks = clean::Hooks::real([](std::string s) { A->step(std::move(s)); }, A->cancel);
+        auto result = [](const clean::Outcome& o) { std::lock_guard l(A->m); C.results.push_back(o.message); C.good.push_back(o.ok); };
+        { std::lock_guard l(A->m); C.results.clear(); C.good.clear(); C.plans.clear(); A->pre.reset(); }
+        for (auto& p : plans) {
+            auto o = clean::deepUninstall(p, places, hooks);
+            if (!o.record.empty()) { Event e; e.module = "Clean install"; e.kind = "deep-uninstall"; e.subject = "info"; e.summary = std::string("Deep uninstall of ") + clean::appName(p.app) + ": " + o.message;
+                std::string f; for (size_t i = 0; i < o.foreign.size() && i < 40; i++) f += (i ? ", " : "") + o.foreign[i]; e.evidence = { { "files removed", std::to_string(o.removed) }, { "not from Steam", o.foreign.empty() ? "none" : fmt("%zu: ", o.foreign.size()) + f }, { "record", U(o.record) }, { "record sha256", o.recordHash } }; A->log.append(e); }
+            result(o); if (!o.ok) return;
+        }
+        if (again) for (auto& p : plans) { auto o = clean::freshInstall(p.app, places, hooks); result(o); if (!o.ok) return; }
+    });
+}
+void cleanInstall() {
+    title("Clean install", "Removes Gorilla Tag or SteamVR completely, with the settings, caches and mods a normal uninstall leaves behind. Steam can then install a fresh copy.");
+    bool busy = A->busy, on = A->engine.running(); std::string status; std::vector<clean::Plan> plans; std::vector<std::string> results; std::vector<bool> good; { std::lock_guard l(A->m); status = A->status; plans = C.plans; results = C.results; good = C.good; }
+    card("pick"); text(fBold, kText, "What to remove"); ImGui::BeginDisabled(busy || on); bool changed = ImGui::Checkbox("Gorilla Tag", &C.pick[0]); ImGui::SameLine(0, px(24)); changed |= ImGui::Checkbox("SteamVR", &C.pick[1]); ImGui::SameLine(0, px(24)); ImGui::Checkbox("Install a fresh copy afterwards", &C.again);
+    if (changed) { std::lock_guard l(A->m); C.plans.clear(); plans.clear(); }
+    ImGui::BeginDisabled(!C.pick[0] && !C.pick[1]);
+    if (button("Show what will be removed", plans.empty())) A->run([g = C.pick[0], v = C.pick[1]] { A->step("Looking for files"); auto p = clean::Places::thisPc(); std::vector<clean::Plan> r; if (g) r.push_back(clean::makePlan(clean::App::GorillaTag, p)); if (v) r.push_back(clean::makePlan(clean::App::SteamVr, p)); std::lock_guard l(A->m); C.plans = std::move(r); C.results.clear(); C.good.clear(); });
+    ImGui::EndDisabled(); ImGui::EndDisabled(); if (on) wrap(kDim, "Available after the match.");
+    if (busy && !status.empty()) { wrap(kBlueHi, status); if (button("Cancel##c")) A->cancel = true; }
+    for (size_t i = 0; i < results.size(); i++) { dot(good[i] ? kGood : kBad); wrap(good[i] ? kText : kBad, results[i]); } endCard();
+    if (busy || plans.empty()) return;
+    u64 total = 0; bool any = false, problem = false; int id = 0;
+    for (auto& p : plans) { ImGui::PushID(id++); card("plan"); text(fBold, kText, clean::appName(p.app)); if (!p.problem.empty()) { problem = true; wrap(kBad, p.problem); endCard(); ImGui::PopID(); continue; }
+        if (p.targets.empty() && !p.installed()) wrap(kDim, C.again ? "Nothing of it is on this PC. Steam will install a fresh copy." : "Nothing of it is on this PC.");
+        any |= p.installed() || !p.targets.empty(); total += p.bytes();
+        if (!p.targets.empty() && ImGui::BeginTable("t", 2, ImGuiTableFlags_BordersInnerH)) { ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthFixed, px(100)); for (auto& t : p.targets) { ImGui::TableNextRow(); ImGui::TableNextColumn(); wrap(kText, t.what); wrap(kDim, (t.registry ? "Registry: HKCU\\" : "") + U(t.path), fSmall); ImGui::TableNextColumn(); text(fBody, kDim, t.registry ? fmt("%zu values", t.files).c_str() : sizeText(t.bytes).c_str()); } ImGui::EndTable(); }
+        for (auto& n : p.notes) wrap(kWarn, n, fSmall); endCard(); ImGui::PopID(); }
+    if (problem || (!any && !C.again)) return;
+    ImGui::BeginDisabled(on); if (button(!any ? "Install a fresh copy" : C.again ? "Deep uninstall and reinstall" : "Deep uninstall", true)) { if (any) ImGui::OpenPopup("Remove for good?"); else cleanRun(plans, true); } ImGui::EndDisabled();
+    ImGui::SetNextWindowSize({ px(520), 0 }); if (ImGui::BeginPopupModal("Remove for good?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        std::string names; for (auto& p : plans) names += (names.empty() ? "" : " and ") + std::string(clean::appName(p.app));
+        wrap(kText, "This deletes everything in the list for " + names + " (" + sizeText(total) + "). It does not go to the Recycle Bin and cannot be undone."); wrap(kDim, "Close Gorilla Tag and SteamVR first. Steam asks you to confirm the uninstall. The checker keeps a record of what was removed, and logs of the game and SteamVR settings are copied to its data folder."); ImGui::Dummy({ 0, px(6) });
+        if (button(C.again ? "Delete and reinstall" : "Delete", true)) { cleanRun(plans, C.again); ImGui::CloseCurrentPopup(); } ImGui::SameLine(); if (button("Keep everything")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
+}
 void diagnostics() {
     title("Diagnostics", "How the checker itself is doing."); if (!A->secDone) { A->sec = securityState(); A->secDone = true; } card("sec"); text(fBold, kText, "Windows protection"); auto row = [](const char* n, int v, bool good) { dot(v < 0 ? kDim : (v != 0) == good ? kGood : kWarn); ImGui::TextUnformatted(n); ImGui::SameLine(px(330)); text(fBody, kDim, v < 0 ? "Unknown" : v ? "On" : "Off"); }; row("Secure Boot", A->sec.secureBoot, true); row("Memory Integrity", A->sec.memoryIntegrity, true); row("Vulnerable driver blocklist", A->sec.driverBlocklist, true); row("Kernel DMA protection", A->sec.dmaProtection, true); row("Test signing", A->sec.known ? A->sec.testSigning : -1, false); row("Kernel debugger", A->sec.known ? A->sec.debugger : -1, false); endCard();
     card("mod"); text(fBold, kText, "Time each check takes"); if (ImGui::BeginTable("m", 4, ImGuiTableFlags_BordersInnerH)) { ImGui::TableSetupColumn("Check", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Average", ImGuiTableColumnFlags_WidthFixed, px(100)); ImGui::TableSetupColumn("Longest", ImGuiTableColumnFlags_WidthFixed, px(100)); ImGui::TableSetupColumn("Findings", ImGuiTableColumnFlags_WidthFixed, px(90)); ImGui::TableHeadersRow(); for (auto& m : A->engine.status()) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextUnformatted(m.title.c_str()); ImGui::TableNextColumn(); text(fBody, kDim, m.running ? fmt("%.1f ms", m.avgMs).c_str() : "-"); ImGui::TableNextColumn(); text(fBody, kDim, m.running ? fmt("%.1f ms", m.maxMs).c_str() : "-"); ImGui::TableNextColumn(); text(fBody, kDim, std::to_string(m.signals).c_str()); } ImGui::EndTable(); } endCard();
     card("rem"); text(fBold, kText, "In-game guard files"); wrap(kDim, "The guard is installed into the game folder before each match. You can remove it here."); ImGui::BeginDisabled(A->busy || A->engine.running()); if (button("Remove guard from the game folder")) A->run([] { auto a = findApp(policy::kGameAppId); bool ok = a && guard::uninstall(a->dir); A->say(ok ? "The guard was removed" : "The guard could not be removed", !ok); }); ImGui::EndDisabled(); { std::lock_guard l(A->m); if (!A->message.empty()) wrap(A->messageBad ? kBad : kDim, A->message); } endCard();
 }
 void about() { title("About", "Anarchy Checker v3"); card("a"); wrap(kText, std::string("Version ") + policy::kVersion + ", rules revision " + std::to_string(policy::kRevision)); wrap(kDim, "The rules are part of the program: there is no settings file that weakens them. Game updates are followed through Steam's own file lists, so nothing has to be updated by hand."); endCard(); card("b"); text(fBold, kText, "What it cannot do"); wrap(kDim, "No checker that runs on a player's own PC can stop every cheat. Someone with full control of Windows, a cheat inside the Windows kernel, or a second computer reading memory over a DMA card can stay out of reach. The checker makes those harder and looks for their traces.\n\nFindings are evidence, not a sentence. \"Proof\" has no innocent explanation; everything else should be looked at by a person."); endCard(); card("c"); text(fBold, kText, "Privacy"); wrap(kDim, "Nothing is sent anywhere. Reports are saved on this PC and go only where you send them."); if (button("Open data folder")) openFolder(dataDir()); endCard(); }
-struct PageDef { const char* name; void (*draw)(); }; const PageDef P[] = { { "Dashboard", dashboard }, { "Protection", protection }, { "SteamVR rules", steamvr }, { "Forensics", forensics }, { "Events", eventsPage }, { "Quarantine", quarantine }, { "Diagnostics", diagnostics }, { "About", about } };
+struct PageDef { const char* name; void (*draw)(); }; const PageDef P[] = { { "Dashboard", dashboard }, { "Protection", protection }, { "SteamVR rules", steamvr }, { "Forensics", forensics }, { "Events", eventsPage }, { "Quarantine", quarantine }, { "Clean install", cleanInstall }, { "Diagnostics", diagnostics }, { "About", about } };
 }
 void loadFonts(float scale) {
     S = scale; auto& io = ImGui::GetIO(); io.Fonts->Clear(); auto dir = U(windowsDir()) + "\\Fonts\\"; static const ImWchar range[] = { 0x20, 0x17F, 0x2010, 0x2026, 0 }; auto f = [&](const char* n, float s) { auto p = dir + n; ImFont* x = exists(W(p)) ? io.Fonts->AddFontFromFileTTF(p.c_str(), s * scale, nullptr, range) : nullptr; if (!x) { ImFontConfig c; c.SizePixels = std::floor(s * scale); x = io.Fonts->AddFontDefault(&c); } return x; }; fBody = f("segoeui.ttf", 17); fBold = f("seguisb.ttf", 20); fTitle = f("seguisb.ttf", 29); fSmall = f("segoeui.ttf", 15);

@@ -1,3 +1,4 @@
+#include "core/reinstall.h"
 #include "core/session.h"
 #include "core/analyze.h"
 #include "core/pe.h"
@@ -10,6 +11,7 @@
 #include "forensics/scan.h"
 #include <cstdio>
 #include <random>
+#include <shlobj.h>
 using namespace anarchy; using json = nlohmann::json;
 static int pass, fail; static std::string only;
 static void Is(const char* n, bool ok, const std::string& d = "") { if (ok) pass++; else { fail++; printf("FAIL %s  %s\n", n, d.c_str()); } fflush(stdout); }
@@ -53,6 +55,28 @@ static void records() {
 }
 static void logs(const std::wstring& tmp) { EventLog l(tmp + L"\\log"); for (int i = 0; i < 5; i++) { Event e; e.summary = "n" + std::to_string(i); l.append(e); } Is("log is intact", EventLog::verify(l.file()).empty() && l.verifyLive().empty(), l.verifyLive()); auto t = readText(l.file()); auto x = t; x[x.find("n2") + 1] = '9'; auto f = tmp + L"\\log\\x.jsonl"; writeText(f, x); Is("an edited line is found", !EventLog::verify(f).empty()); x = t; auto a = x.find('\n'), b = x.find('\n', a + 1); x.erase(a + 1, b - a); writeText(f, x); Is("a removed line is found", !EventLog::verify(f).empty()); writeText(l.file(), t.substr(0, t.rfind('\n', t.size() - 2) + 1)); Is("a cut-off end is found", !l.verifyLive().empty()); }
 static void vaultTest(const std::wstring& tmp) { auto f = tmp + L"\\bad.dll"; writeText(f, "MZ hello"); auto e = quarantineFile(f, "test"); Is("quarantine", e.empty() && !exists(f) && quarantineList().size() == 1, e); if (!quarantineList().empty()) { e = restoreFile(quarantineList()[0].id); Is("restore", e.empty() && readText(f) == "MZ hello", e); } }
+// A pretend PC with a game, mods, a neighbour game and a link that leads out of the game folder.
+static void cleanTest(const std::wstring& tmp) {
+    auto lib = tmp + L"\\Library", steam = tmp + L"\\Steam", low = tmp + L"\\Low", local = tmp + L"\\Local", key = L"Software\\AnarchyCheckerTest-" + W(shortId()); auto put = [](const std::wstring& f, const std::string& t) { SHCreateDirectoryExW(nullptr, dirName(f).c_str(), nullptr); writeText(f, t); };
+    auto common = lib + L"\\steamapps\\common", game = common + L"\\Gorilla Tag", acf = lib + L"\\steamapps\\appmanifest_1533390.acf"; auto manifest = [](const char* dir) { return std::string("\"AppState\"\n{\n\"appid\" \"1533390\"\n\"installdir\" \"") + dir + "\"\n\"StateFlags\" \"4\"\n\"buildid\" \"7\"\n}\n"; };
+    auto fill = [&] { put(acf, manifest("Gorilla Tag")); put(game + L"\\Gorilla Tag.exe", "MZ game"); put(game + L"\\Gorilla Tag_Data\\app.info", "Another Axiom\nGorilla Tag"); put(game + L"\\BepInEx\\plugins\\menu.dll", "MZ mod"); SetFileAttributesW((game + L"\\BepInEx\\plugins\\menu.dll").c_str(), FILE_ATTRIBUTE_READONLY); };
+    fill(); auto other = common + L"\\Other Game\\save.dat", precious = tmp + L"\\Precious\\photo.jpg", mate = low + L"\\Another Axiom\\Other\\x.txt"; put(other, "keep"); put(precious, "keep"); put(mate, "keep"); put(low + L"\\Another Axiom\\Gorilla Tag\\Player.log", "log line"); put(lib + L"\\steamapps\\shadercache\\1533390\\a.bin", "x"); put(lib + L"\\steamapps\\shadercache\\999\\a.bin", "keep");
+    bool linked = CreateSymbolicLinkW((game + L"\\link").c_str(), (tmp + L"\\Precious").c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY) != 0; HKEY k; RegCreateKeyW(HKEY_CURRENT_USER, (key + L"\\Another Axiom\\Gorilla Tag").c_str(), &k); DWORD one = 1; RegSetValueExW(k, L"turn", 0, REG_DWORD, (BYTE*)&one, 4); RegCloseKey(k);
+    clean::Places p; p.steam = steam; p.libraries = { lib }; p.localAppData = local; p.localLow = low; p.userKey = key; std::vector<std::wstring> asked; std::string running; std::atomic<bool> cancel{ false }; clean::Hooks h; h.status = [](std::string) {}; h.cancel = &cancel; h.blockedBy = [&] { return running; }; h.uninstallWait = 1; h.installWait = 5; bool obey = false;
+    h.openSteam = [&](const std::wstring& u) { asked.push_back(u); if (obey && u.find(L"uninstall") != std::wstring::npos) DeleteFileW(acf.c_str()); if (obey && u.find(L"//install") != std::wstring::npos) put(acf, manifest("Gorilla Tag")); return true; };
+    auto plan = clean::makePlan(clean::App::GorillaTag, p); Is("clean install finds everything", plan.problem.empty() && plan.targets.size() == 4 && plan.installed(), std::to_string(plan.targets.size()));
+    running = "SteamVR"; auto o = clean::deepUninstall(plan, p, h); Is("nothing is removed while SteamVR runs", !o.ok && asked.empty() && exists(game + L"\\Gorilla Tag.exe"), o.message); running.clear();
+    o = clean::deepUninstall(plan, p, h); Is("nothing is removed when Steam does not uninstall", !o.ok && exists(game + L"\\Gorilla Tag.exe") && exists(low + L"\\Another Axiom\\Gorilla Tag\\Player.log"), o.message);
+    obey = true; o = clean::deepUninstall(plan, p, h); Is("deep uninstall", o.ok && !isDir(game) && !isDir(low + L"\\Another Axiom\\Gorilla Tag") && !isDir(lib + L"\\steamapps\\shadercache\\1533390") && regValues(HKEY_CURRENT_USER, key + L"\\Another Axiom\\Gorilla Tag").empty(), o.message);
+    Is("other games and files stay", readText(other) == "keep" && readText(mate) == "keep" && readText(lib + L"\\steamapps\\shadercache\\999\\a.bin") == "keep"); Is(linked ? "a link is removed, not what it points to" : "(links are not available here)", readText(precious) == "keep");
+    auto r = readText(o.record); Is("the record lists the mod", r.find("menu.dll") != std::string::npos && r.find("sha256") != std::string::npos && sha256(r) == o.recordHash && clean::records().size() >= 1, r.substr(0, 300));
+    o = clean::freshInstall(clean::App::GorillaTag, p, h); Is("fresh install is noticed", o.ok && asked.back() == L"steam://install/1533390", o.message);
+    put(acf, manifest("Other Game")); plan = clean::makePlan(clean::App::GorillaTag, p); o = clean::deepUninstall(plan, p, h); Is("a record that names another game's folder is refused", !o.ok && plan.targets.empty() && readText(other) == "keep", o.message);
+    put(steam + L"\\config\\steamvr.vrsettings", "{\"steamvr\":{}}"); put(steam + L"\\config\\chaperone_info.vrchap", "{}"); put(steam + L"\\config\\config.vdf", "keep"); put(steam + L"\\logs\\vrserver.txt", "keep"); put(local + L"\\openvr\\openvrpaths.vrpath", "{\"external_drivers\":[\"C:\\\\Extra\"]}");
+    plan = clean::makePlan(clean::App::SteamVr, p); bool told = false; for (auto& n : plan.notes) told |= n.find("C:\\Extra") != std::string::npos; o = clean::deepUninstall(plan, p, h); int kept = 0; walk(dirName(o.record), 0, [&](const std::wstring&, const WIN32_FIND_DATAW&) { kept++; });
+    Is("SteamVR leftovers go, Steam's own files stay", o.ok && told && !exists(steam + L"\\config\\steamvr.vrsettings") && !exists(steam + L"\\config\\chaperone_info.vrchap") && !exists(local + L"\\openvr\\openvrpaths.vrpath") && readText(steam + L"\\config\\config.vdf") == "keep" && readText(steam + L"\\logs\\vrserver.txt") == "keep" && kept == 4, o.message + fmt(" %d", kept));
+    RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str()); RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str());
+}
 static void capability(const std::wstring& dir) { auto r = analyzeFile(dir + L"\\testcheat.dll"); Is("an unknown injector is recognised by what it does", r.parsed && r.injects && r.weight >= .4, fmt("%.2f ", r.weight) + r.summary()); auto g = analyzeFile(dir + L"\\testgame.exe"); Is("an ordinary program is not", g.weight < .3, fmt("%.2f ", g.weight) + g.summary()); }
 
 // A real process is attacked the way cheats do it; the real engine has to notice.
@@ -87,6 +111,6 @@ static void whole(const std::wstring& dir, const std::wstring& tmp) {
 }
 static void deep() { TrustService t; fx::Progress p; auto r = fx::scan(t, 30, p); std::string s; for (auto& x : r.sections) { s += "\n     " + x.name + ": " + x.status + fmt(" (%.1fs)", x.seconds); if (x.status.rfind("failed", 0) == 0) Is(x.name.c_str(), false, x.status); } printf("deep scan %.1fs, %zu items, %d%%%s\n", r.seconds, r.items.size(), r.coverage, s.c_str()); Is("deep scan finishes", p.done == p.total && !fx::report(r).empty()); }
 int wmain(int c, wchar_t** v) {
-    if (c > 1) only = U(v[1]); auto dir = dirName(exePath()); auto tmp = dir + L"\\t-" + W(shortId()); CreateDirectoryW(tmp.c_str(), nullptr); overrideDataDir(tmp); std::vector<std::pair<std::string, std::function<void()>>> all{ {"score", [&] { scoring(); flagOnly(tmp); }}, {"vr", vrRules}, {"move", movement}, {"records", records}, {"log", [&] { logs(tmp); }}, {"vault", [&] { vaultTest(tmp); }}, {"can", [&] { capability(dir); }}, {"attack", [&] { attacks(dir, tmp); }}, {"link", [&] { link(tmp); }}, {"pack", [&] { packTest(tmp); }}, {"whole", [&] { whole(dir, tmp); }}, {"deep", deep} };
+    if (c > 1) only = U(v[1]); auto dir = dirName(exePath()); auto tmp = dir + L"\\t-" + W(shortId()); CreateDirectoryW(tmp.c_str(), nullptr); overrideDataDir(tmp); std::vector<std::pair<std::string, std::function<void()>>> all{ {"score", [&] { scoring(); flagOnly(tmp); }}, {"vr", vrRules}, {"move", movement}, {"records", records}, {"log", [&] { logs(tmp); }}, {"vault", [&] { vaultTest(tmp); }}, {"clean", [&] { cleanTest(tmp); }}, {"can", [&] { capability(dir); }}, {"attack", [&] { attacks(dir, tmp); }}, {"link", [&] { link(tmp); }}, {"pack", [&] { packTest(tmp); }}, {"whole", [&] { whole(dir, tmp); }}, {"deep", deep} };
     for (auto& [n, f] : all) if (only.empty() || only == n) { double t = nowSeconds(); try { f(); } catch (const std::exception& x) { Is(n.c_str(), false, x.what()); } printf("%-8s %.1fs\n", n.c_str(), nowSeconds() - t); } printf("%d passed, %d failed\n", pass, fail); return fail;
 }
