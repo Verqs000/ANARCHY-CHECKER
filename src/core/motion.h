@@ -25,7 +25,7 @@ public:
     void real(double t, const Pose& head, const Pose (&hand)[2]);
     void game(double t, double left, double right);         // hand-to-head distance the game used in a frame
     std::vector<Finding> check(double t, double hz);
-    double trackLead[2]{ NAN, NAN }, speedRatio[2]{ NAN, NAN }, gameLead[2]{ NAN, NAN }, baseLead = NAN;
+    double trackLead[2]{ NAN, NAN }, speedRatio[2]{ NAN, NAN }, gameLead[2]{ NAN, NAN }, baseLead = NAN, maxGame = NAN, maxTrack = NAN;
     static double allowedGameLead(double hz) { return 3.0 / (hz >= 60 && hz <= 240 ? hz : 72) + .045; }
 private:
     struct S { double t; V3 p[2], v[2]; double d[2]; bool ok[2]; }; struct G { double t, d[2]; }; std::deque<S> s_; std::deque<G> g_; std::vector<double> base_; int badTrack_[2]{}, badSpeed_[2]{}, badGame_[2]{}, jump_ = 0; double next_ = 0; bool said_[4]{};

@@ -6,7 +6,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Get the source   # plain git: actions/checkout cannot fetch commits from a SHA-256 repository
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}" .
       - name: Build the in-game guard
         run: dotnet build plugin/Anarchy.Guard -c Release
       - name: Guard rules tests
