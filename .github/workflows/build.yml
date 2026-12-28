@@ -15,9 +15,17 @@ jobs:
       - name: Build
         run: |
           cmake -G Ninja -S . -B build -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_RC_COMPILER=windres
-          cmake --build build
+          cmake --build build -- -k 0
       - name: Tests on real Windows
         run: build/tests.exe
+      - name: The released exe starts
+        if: always()
+        run: |
+          $p = Start-Process release/AnarchyChecker.exe -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { Get-Content "$env:LOCALAPPDATA/AnarchyChecker/last-crash.txt" -ErrorAction SilentlyContinue; throw "it closed by itself (code $($p.ExitCode))" }
+          "window: $((Get-Process -Id $p.Id).MainWindowTitle)"
+          Stop-Process -Id $p.Id
       - uses: actions/upload-artifact@v4
         with:
           name: AnarchyChecker

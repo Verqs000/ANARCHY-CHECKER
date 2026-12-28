@@ -3,6 +3,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <algorithm>
 #include <winsock2.h>
 #include <windows.h>
 #include <cstdint>
