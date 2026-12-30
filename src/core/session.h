@@ -1,6 +1,7 @@
 // Everything that happens before and around a protected match: checks, guard installation, launch, quarantine, report.
 #pragma once
 #include "engine.h"
+#include "pack.h"
 #include "kernel.h"
 #include "vrsettings.h"
 namespace anarchy {
@@ -31,5 +32,5 @@ std::wstring movementDir(); std::vector<std::wstring> movementRecords(); void tr
 std::string reportText(const Engine& e, const EventLog& log, const std::string& extra); std::wstring saveReport(const Engine& e, const EventLog& log, const std::string& extra);
 /// One zip with everything needed to look into a problem. Goes to `folder` (empty = the desktop); the Windows user and PC name are taken out.
 std::wstring exportTestPack(const Engine& e, const EventLog& log, const std::optional<PreLaunch>& checks, const std::string& scan, const std::string& notes, std::wstring folder, std::string& error);
-std::string hideNames(std::string text, const std::wstring& user, const std::wstring& pc); Bytes makeZip(const std::vector<std::pair<std::string, std::string>>& files);
+
 }

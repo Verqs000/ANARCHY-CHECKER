@@ -4,8 +4,8 @@
 #include <string_view>
 namespace anarchy::policy {
 inline constexpr const char* kName = "Anarchy Checker v3";
-inline constexpr const char* kVersion = "3.1.0";
-inline constexpr int  kRevision = 2;
+inline constexpr const char* kVersion = "3.2.0";
+inline constexpr int  kRevision = 3;
 inline constexpr unsigned kGameAppId = 1533390, kSteamVrAppId = 250820;
 inline constexpr const wchar_t* kGameExe = L"Gorilla Tag.exe";
 
@@ -17,7 +17,7 @@ inline constexpr int  kFullLockDelaySeconds = 20;         // SteamVR start-up ne
 
 /// Measured behaviour (movement, tags, reach, predictions, game values) is undone and flagged for a person, however often it
 /// happens. Only tampering that has no honest explanation may close the game.
-inline bool onlyFlag(std::string_view subject) { for (std::string_view s : { "game:values", "game:movement", "game:tags", "game:reach", "game:prediction", "vr:prediction", "vr:reach", "vr:speed", "vr:integrity", "vr:playspace", "vr:devices" }) if (subject == s) return true; return false; }
+inline bool onlyFlag(std::string_view subject) { for (std::string_view s : { "game:values", "game:movement", "game:tags", "game:reach", "game:prediction", "game:network", "vr:prediction", "vr:reach", "vr:speed", "vr:integrity", "vr:playspace", "vr:devices" }) if (subject == s) return true; return false; }
 
 // ---- SteamVR rules (league list) ----
 inline constexpr double kRefreshRates[] = { 72, 80, 90, 144 };

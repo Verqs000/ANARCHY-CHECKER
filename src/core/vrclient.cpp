@@ -6,7 +6,6 @@ namespace anarchy {
 #define SETT ((VR_IVRSettings_FnTable*)set_)
 #define CHAP ((VR_IVRChaperoneSetup_FnTable*)chap_)
 VrClient& VrClient::get() { static VrClient c; return c; }
-bool processRunning(const wchar_t* n) { for (auto& p : processes(false)) if (ieq(p.name, n)) return true; return false; }
 bool VrClient::connected() { LOCK; return sys_; } std::string VrClient::error() { LOCK; return err_; }
 bool VrClient::connect(const std::wstring& dll, TrustService& trust) {
     LOCK; if (sys_) return true; if (!processRunning(L"vrserver.exe")) { err_ = "SteamVR is not running"; return false; }

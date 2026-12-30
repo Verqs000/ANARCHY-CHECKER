@@ -2,8 +2,10 @@
 // what the headset remembers. Everything that decides something works on plain text, so it is tested with a scripted headset.
 #pragma once
 #include "core/engine.h"
+#include "net/client.h"
 namespace anarchy::quest {
-inline constexpr const char* kVersion = "1.1.0", *kGame = "com.AnotherAxiom.GorillaTag", *kApp = "gg.anarchy.quest";
+using net::Item; using net::Grade; using net::gradeName; using net::base64; using net::unbase64;
+inline constexpr const char* kVersion = "1.2.0", *kGame = "com.AnotherAxiom.GorillaTag", *kApp = "gg.anarchy.quest";
 /// Who signs the real Gorilla Tag. Android refuses an update signed by anyone else, so game updates need no new checker.
 inline constexpr const char* kGameCert = "53FC84C076009020B9152F3C81ADD1EC1BE0A23E207FBCE48D124F7419F4EE98";
 
@@ -14,8 +16,6 @@ std::unique_ptr<Adb> openAdb(const std::wstring& exe); std::wstring findAdb();
 std::string fetchAdb();
 struct Headset { std::string serial, state, model; }; std::vector<Headset> headsets(Adb& a);
 
-enum class Grade { Ok, Note, Look, Strong, Proof }; const char* gradeName(Grade g);
-struct Item { std::string group, name, verdict, why; Grade grade = Grade::Note; i64 when = 0; bool block = false; std::string package = {}, file = {}; };   // package: may be uninstalled, file: may be deleted
 struct AppInfo { std::string name, version, path, installer, initiator; i64 code = 0, first = 0, last = 0; bool system = false, debuggable = false; std::set<std::string> perms; bool store() const; };
 struct Setting { std::string name, value; bool allowed = true; };
 
@@ -72,5 +72,4 @@ Match loadMatch(); void saveMatch(const Match& m); void clearMatch();
 Bytes carriedApp();                                          // the APK inside this program
 std::string reportText(const Result& r, const EventLog& log);
 std::string quoted(const std::string& s);                    // for the headset's shell
-std::string base64(const std::string& s); std::string unbase64(const std::string& s);
 }

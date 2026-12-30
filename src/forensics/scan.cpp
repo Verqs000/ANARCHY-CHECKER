@@ -1,4 +1,9 @@
 #include "../core/reinstall.h"
+#include "../core/lag.h"
+#include "../core/scripts.h"
+#include "../core/policy.h"
+#include "../core/kernel.h"
+#include "../core/steam.h"
 #include "scan.h"
 #include "parse.h"
 #include "../core/analyze.h"
@@ -19,6 +24,13 @@ struct Ctx {
     void add(Item i) { std::lock_guard l(m); if (r.items.size() < 60000) r.items.push_back(std::move(i)); }
     void sawRun(const std::wstring& path, i64 t) { std::lock_guard l(m); auto& x = ran[lower(path)]; x = std::max(x, t); }
 };
+/// Scripts are plain text, so they are judged by what they do. Firewall rules and packet drivers are what lag switches leave behind.
+std::string scripts(Ctx& c, bool& ok) {
+    ok = true; auto f = findScripts({}, [&] { return c.p.cancel.load(); }); for (auto& s : f) c.add({ "Scripts and lag switches", "Scripts", U(fileName(s.path)), U(s.path), s.use == ScriptUse::Cheat ? "Cheat script" : "Unusual script", s.why, s.when, s.use == ScriptUse::Cheat ? Grade::Strong : Grade::Look });
+    if (auto a = findApp(policy::kGameAppId)) for (auto& n : gameFirewallBlocks(join(a->dir, policy::kGameExe), false)) c.add({ "Scripts and lag switches", "Windows Firewall", n, "", "Blocks Gorilla Tag", "A firewall rule can cut the game off. Switched on and off during a match it is a lag switch", 0, Grade::Look });
+    for (auto& d : driverServices()) if (istarts(d.name, L"WinDivert") || icontains(d.image, L"WinDivert")) c.add({ "Scripts and lag switches", "Drivers", U(d.name), U(d.image), "Packet catcher", "A driver that can catch, delay and drop network packets was used on this PC. Lag switches use it, and so do some VPN and anti-censorship tools", d.changed, Grade::Look });
+    return fmt("%zu scripts of interest", f.size());
+}
 struct Part { const char* name; std::function<std::string(Ctx&, bool&)> run; };
 bool onKnownDrive(const std::wstring& p) { return p.size() > 2 && p[1] == L':' && GetDriveTypeW(p.substr(0, 3).c_str()) > DRIVE_NO_ROOT_DIR; }
 
@@ -154,7 +166,7 @@ void correlate(Result& r) {
 }
 Result scan(TrustService& trust, int days, Progress& p) {
     Result r; r.started = unixNow(); double t0 = nowSeconds(); Ctx c{ trust, r.started - days * 86400LL, p, {}, r, {}, {} }; enablePrivilege(L"SeDebugPrivilege"); enablePrivilege(L"SeBackupPrivilege"); enablePrivilege(L"SeSecurityPrivilege"); guard::approve(trust);
-    const std::vector<Part> parts{ { "BAM", bam }, { "UserAssist", userAssist }, { "Prefetch", prefetch }, { "PCA", pca }, { "ShimCache", shim }, { "Shell and compatibility", shell }, { "Amcache", amcache }, { "Change journal", journal }, { "Recycle Bin", recycle }, { "Personal folders", personal }, { "Browser downloads", browser }, { "Event logs", events }, { "Defender", defender }, { "Typed commands", typed }, { "Start-up", startup }, { "Drivers", drivers }, { "Hardware", devices }, { "SteamVR and game", vr }, { "Record keeping", recording }, { "Running now", live_ } };
+    const std::vector<Part> parts{ { "BAM", bam }, { "UserAssist", userAssist }, { "Prefetch", prefetch }, { "PCA", pca }, { "ShimCache", shim }, { "Shell and compatibility", shell }, { "Amcache", amcache }, { "Change journal", journal }, { "Recycle Bin", recycle }, { "Personal folders", personal }, { "Browser downloads", browser }, { "Event logs", events }, { "Defender", defender }, { "Typed commands", typed }, { "Start-up", startup }, { "Drivers", drivers }, { "Hardware", devices }, { "SteamVR and game", vr }, { "Record keeping", recording }, { "Scripts and lag switches", scripts }, { "Running now", live_ } };
     r.sections.resize(parts.size()); p.total = (int)parts.size(); p.done = 0; std::atomic<size_t> next{ 0 }; auto work = [&] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); for (size_t i; (i = next++) < parts.size();) { auto& s = r.sections[i]; s.name = parts[i].name; double t = nowSeconds(); try { s.status = p.cancel ? "cancelled" : parts[i].run(c, s.complete); if (p.cancel) s.complete = false; } catch (const std::exception& e) { s.status = std::string("failed: ") + e.what(); s.complete = false; } s.seconds = nowSeconds() - t; p.done++; } }; std::vector<std::thread> th; for (unsigned i = 0, n = std::clamp(std::thread::hardware_concurrency() / 2, 2u, 6u); i < n; i++) th.emplace_back(work); for (auto& t : th) t.join();
     for (auto& [path, when] : c.ran) { auto n = fileName(path); if (when < c.since || exists(path) || !isUserWritableLocation(path)) continue; if (c.deleted.count(n) ) { bool pfGone = c.deleted.count(n.substr(0, 29)) > 0; r.items.push_back({ "Joined findings", "Ran and erased", U(n), U(path), "Ran, then removed", pfGone ? "It ran, then the program and Windows' record of it were deleted" : "It ran and was then deleted", when, icontains(path, L"\\temp\\") ? Grade::Look : Grade::Strong }); } }
     correlate(r); std::set<std::string> seen; std::vector<Item> u; for (auto& i : r.items) if (seen.insert(i.section + "|" + i.source + "|" + lower(i.path.empty() ? i.name : i.path) + "|" + i.verdict + "|" + (i.path.empty() ? std::to_string(i.when) : "")).second) u.push_back(std::move(i)); r.items = std::move(u); std::stable_sort(r.items.begin(), r.items.end(), [](auto& a, auto& b) { return a.grade != b.grade ? a.grade > b.grade : a.when > b.when; });

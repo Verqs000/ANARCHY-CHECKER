@@ -27,10 +27,10 @@ jobs:
       - name: Anarchy Quest tests on real Windows
         if: always()
         run: build/questtests.exe
-      - name: The released Quest programs start
+      - name: The released Quest and host programs start
         if: always()
         run: |
-          foreach ($n in "AnarchyQuest", "AnarchyQuestHost") {
+          foreach ($n in "AnarchyQuest", "AnarchyQuestHost", "AnarchyHost") {
             $p = Start-Process "release/$n.exe" -PassThru
             Start-Sleep 6
             if ($p.HasExited) { Get-Content "$env:LOCALAPPDATA/$n/last-crash.txt" -ErrorAction SilentlyContinue; throw "$n closed by itself (code $($p.ExitCode))" }

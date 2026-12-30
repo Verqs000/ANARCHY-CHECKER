@@ -8,10 +8,14 @@
 - The names of Gorilla Tag's tag methods and some fields have not been checked against the current game. The Protection page shows
   what the guard could not find.
 - Movement, tag and prediction limits come from simulated play. They undo and flag, but never close the game by themselves, and need tuning with real players before anyone is punished for them.
+- A switch in the network cable, a second PC or a changed router can cause lag that looks like bad internet. The checker counts and shows it; it cannot prove who did it.
+- Connection stops are read from the whole PC's traffic, so another program that is downloading over UDP can hide one.
+- A player controls their own PC, so a rewritten checker could report good news to the referee. The Steam account shown is what that PC says.
+- The referee's PC must be reachable from the internet. Behind a provider that shares one address between customers, players outside the referee's own network cannot connect without a VPN such as Tailscale.
 - The exe is not code-signed. SmartScreen or an antivirus may warn about it until it is.
 
 ## Not included yet
-Discord messages, a referee server connection, an admin tool, a self-updater and Quest tools.
+Discord messages and a self-updater.
 
 ## Checked against real play
 

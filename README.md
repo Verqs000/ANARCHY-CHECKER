@@ -7,11 +7,28 @@ guard that runs inside the game.
 | --- | --- | --- |
 | Checker | `src/` | Checks the PC, starts the game, locks it, verifies code in memory, watches SteamVR, writes the sealed log |
 | In-game guard | `plugin/Anarchy.Guard` | Holds game values, undoes play space abuse and pull mods, drops impossible tags |
-| Forensics | `src/forensics` | 20 sources in Windows, joined into findings with a grade |
+| Referee | `src/net`, `src/app/host.cpp` | `AnarchyHost.exe`: players log in, the referee sees each player's findings live |
+| Forensics | `src/forensics` | 21 sources in Windows, joined into findings with a grade |
 | Rules | `src/core/policy.h`, `src/core/vrsettings.cpp`, `plugin/Anarchy.Guard/Logic.cs` | The policy. Compiled in, no settings file |
 
 
 **Playing on a standalone Quest?** See [Anarchy Quest](quest/README.md): a referee's host, a player's program and a headset app.
+
+## Referee
+
+1. **Referee:** open the host and press *Start hosting*. Send the join code to the players.
+2. **Player:** open the *Referee* page, type a name, paste the code, press *Log in*. The referee presses *Let in*. Known players can come straight in.
+3. The referee sees each player's checks, findings and live state, can ask for a deep scan (Steam), and can save a report or ban someone.
+
+There is no paid server. The referee's PC takes the connections itself and asks the router to open one port (Steam 47821, Quest 47820). If the router
+refuses, forward that TCP port by hand. Each player has a permanent ID: a key made on their PC, so nobody can log in as somebody else. A new
+Windows account or PC gives a new ID; the host then points out a name or Steam account it knows under another ID. The Steam account is read from
+the player's PC, not confirmed by Steam.
+
+## Lag switches
+The checker notices the network card being switched off, the cable or Wi-Fi dropping again and again, firewall rules that cut the game off (switched
+off again at once), programs with a packet catcher, and moments where nothing arrives while the PC keeps sending. Scripts are judged by what they do,
+not by their name, and lag switch scripts are ended during a match. Connection trouble alone only flags a player and never closes the game.
 
 ## How it follows game updates
 Steam keeps a signed list of every file in each build. The checker compares the game with the list for the installed build, so a

@@ -12,5 +12,5 @@ public:
     bool set(const VrFix& f); double refreshRate(); std::optional<double> number(const std::string& section, const std::string& key, bool isBool);
 private: std::recursive_mutex m_; void *sys_ = nullptr, *set_ = nullptr, *chap_ = nullptr; HMODULE lib_ = nullptr; std::string err_;
 };
-bool processRunning(const wchar_t* name);
+
 }

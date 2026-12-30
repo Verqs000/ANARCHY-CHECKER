@@ -1,6 +1,8 @@
 #include "process.h"
 #include <psapi.h>
 #include <tlhelp32.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <algorithm>
 namespace anarchy {
 std::vector<ProcInfo> processes(bool paths) {
@@ -44,4 +46,17 @@ std::vector<ForeignHandle> foreignHandles(HANDLE game, u32 mask, bool& complete)
     return r;
 }
 bool closeForeign(const ForeignHandle& f) { enablePrivilege(L"SeDebugPrivilege"); Handle h(OpenProcess(PROCESS_DUP_HANDLE, FALSE, f.pid)); HANDLE d = nullptr; if (!h || !DuplicateHandle(h, (HANDLE)f.value, GetCurrentProcess(), &d, 0, FALSE, DUPLICATE_CLOSE_SOURCE)) return false; CloseHandle(d); return true; }
+bool processRunning(const wchar_t* n) { for (auto& p : processes(false)) if (ieq(p.name, n)) return true; return false; }
+static std::wstring sidOfUser() { HANDLE t; if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return {}; Handle o(t); Bytes b(256); DWORD n; if (!GetTokenInformation(t, TokenUser, b.data(), 256, &n)) return {}; LPWSTR s; if (!ConvertSidToStringSidW(((TOKEN_USER*)b.data())->User.Sid, &s)) return {}; std::wstring r = s; LocalFree(s); return r; }
+bool lockProcess(HANDLE h, u32 deny) {
+    // The deny entry comes first; the OWNER RIGHTS entry stops the owner from simply rewriting this list.
+    u32 allow = PROCESS_ALL_ACCESS & ~deny; auto a = W(hexnum(allow)); std::wstring s = L"D:P(D;;" + W(hexnum(deny)) + L";;;WD)(A;;" + a + L";;;" + sidOfUser() + L")(A;;" + a + L";;;SY)(A;;" + a + L";;;BA)(A;;0x20000;;;OW)";
+    PSECURITY_DESCRIPTOR sd; if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(s.c_str(), 1, &sd, nullptr)) return false; bool ok = SetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, sd); LocalFree(sd); return ok;
+}
+bool hardenSelf() {
+    Handle me(OpenProcess(WRITE_DAC | READ_CONTROL, FALSE, GetCurrentProcessId())); bool ok = me && lockProcess(me, kInjectRights | PROCESS_VM_READ | PROCESS_DUP_HANDLE);
+    // Only Microsoft-independent settings that cannot break graphics drivers: no old-style input hooks, no DLLs from network or low-trust places.
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY x{}; x.DisableExtensionPoints = 1; SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, &x, sizeof x);
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY i{}; i.NoRemoteImages = 1; i.NoLowMandatoryLabelImages = 1; i.PreferSystem32Images = 1; SetProcessMitigationPolicy(ProcessImageLoadPolicy, &i, sizeof i); return ok;
+}
 }

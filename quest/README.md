@@ -10,12 +10,23 @@ A checker for Gorilla Tag on a standalone Meta Quest. It has three parts:
 
 ## A match
 
-1. **Referee:** open the host, press *Start hosting*, send the join code to the players.
+1. **Referee:** open the host, press *Start hosting*, send the join code to the players, and let them in when they log in.
 2. **Player:** turn on Developer Mode in the Meta Horizon phone app, plug the headset in, choose *Allow* in the headset.
-3. Type a name, paste the join code, press *Start protected match*, then unplug and play. Leave the program open.
+3. Log in on the *Referee* page with a name and the join code. Then press *Start protected match* on the *Match* page, unplug and play. Leave the program open.
 4. Afterwards press *End match* in the headset, plug it in, press *Collect result*.
 
 The headset's debug connection is off during the match. It comes back when the match ends, after a restart, or after five hours.
+
+## Referee
+
+1. **Referee:** open the host and press *Start hosting*. Send the join code to the players.
+2. **Player:** open the *Referee* page, type a name, paste the code, press *Log in*. The referee presses *Let in*. Known players can come straight in.
+3. The referee sees each player's checks, findings and live state, and can save a report or ban someone.
+
+There is no paid server. The referee's PC takes the connections itself and asks the router to open one port (47820). If the router
+refuses, forward that TCP port by hand. Each player has a permanent ID: a key made on their PC, so nobody can log in as somebody else. A new
+Windows account or PC gives a new ID; the host then points out a name or Steam account it knows under another ID. The Steam account is read from
+the player's PC, not confirmed by Steam.
 
 ## What it goes after
 
@@ -41,7 +52,8 @@ The headset's debug connection is off during the match. It comes back when the m
 
 - No app can look inside another app on a headset without root, so it cannot see the game's memory. It relies on the game being the real one.
 - A rooted headset that hides its root well, a changed router, or another device on the network can stay out of reach. Real proof of an untouched headset needs Meta's attestation service, which needs a registered app and a server.
-- It cannot see which Steam or Meta account the game signs in with.
+- It cannot see which Steam or Meta account the game signs in with on the headset. The Steam account the referee sees is the one on the player's PC.
+- The referee's PC must be reachable from the internet. Some providers share one address between customers; then a VPN such as Tailscale is needed.
 - A player controls their own PC. A rewritten player program could lie about the first check.
 - Meta does not document how its settings menu is stored. The checker reports what it recognises; the Settings page lists what to look at by hand.
 

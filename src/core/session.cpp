@@ -1,5 +1,7 @@
 #include "session.h"
 #include "policy.h"
+#include "lag.h"
+#include "scripts.h"
 #include "vrclient.h"
 #include "live.h"
 #include <nlohmann/json.hpp>
@@ -106,6 +108,8 @@ PreLaunch runPreLaunch(TrustService& trust, EventLog& log, const std::function<v
     for (auto& d : pciDevices()) { double w; auto why = dmaSuspicion(d, w); if (w >= .3) add(Check::Warn, "Hardware", U(d.name) + " " + why); }
     auto hooks = launchHooks(); std::string hs; bool hb = false; for (auto& h : hooks) { hs += (hs.empty() ? "" : "; ") + h.what + " = " + h.value; hb |= h.block; } add(hooks.empty() ? Check::Ok : hb ? Check::Block : Check::Warn, "Start-up hooks", hooks.empty() ? "Nothing is set to load itself into the game" : hs);
     std::string xr; bool xb = false; for (auto& [n, lib] : openXrLayers()) { if (!exists(lib)) continue; auto v = trust.evaluate(lib); if (v.trusted()) continue; xb |= !v.isSigned(); xr += (xr.empty() ? "" : "; ") + n + " (" + v.detail + ")"; } if (!xr.empty()) add(xb ? Check::Block : Check::Warn, "OpenXR layers", "These sit between the headset and games and can change tracking: " + xr);
+    status("Checking the connection"); auto fw = gameFirewallBlocks(join(p.app->dir, policy::kGameExe), true); std::string sc; for (auto& x : runningScripts()) if (x.use != ScriptUse::None) sc += (sc.empty() ? "" : "; ") + (x.file.empty() ? U(x.name) : U(fileName(x.file))) + ": " + x.why; std::string fs; for (auto& n : fw) fs += (fs.empty() ? "" : ", ") + n;
+    if (!sc.empty()) add(Check::Block, "Scripts", "Close these first. " + sc); add(fs.empty() ? Check::Ok : Check::Warn, "Connection", fs.empty() ? "Nothing in the firewall cuts Gorilla Tag off" : "These firewall rules cut Gorilla Tag off: " + fs);
     status("Checking SteamVR settings"); auto gpu = installedGpu(); auto vf = vrSettingsFile(); if (vf.empty()) add(Check::Warn, "SteamVR settings", "SteamVR has not been used on this PC yet; its settings are checked once it runs"); else { auto j = json::parse(readText(vf), nullptr, false, true); if (!j.is_object()) add(Check::Block, "SteamVR settings", "SteamVR's settings file is damaged"); else { auto r = checkVrSettings(j, gpu); for (auto& b : r.blockers) add(Check::Block, "Graphics card", b);
         if (r.fixes.empty()) add(Check::Ok, "SteamVR settings", "All settings are legal" + (r.notes.empty() ? "" : ". " + r.notes[0])); else if (processRunning(L"vrserver.exe")) add(Check::Warn, "SteamVR settings", fmt("%zu setting(s) break the rules and will be put back as soon as the match starts: ", r.fixes.size()) + r.fixes[0].rule); else { std::string err; auto done = fixVrSettingsFile(vf, gpu, err); std::string l; for (auto& x : done) { l += (l.empty() ? "" : "; ") + x.rule; Event ev; ev.module = "steamvr-guard"; ev.kind = "setting-reverted"; ev.subject = "vrsetting:" + x.section + "." + x.key; ev.summary = "Put back before launch: " + x.rule; ev.evidence = { {"was", x.now} }; log.append(ev); } add(err.empty() ? Check::Ok : Check::Block, "SteamVR settings", err.empty() ? fmt("%zu setting(s) put back: ", done.size()) + l : err); } } }
     return p;
@@ -126,15 +130,6 @@ std::string reportText(const Engine& e, const EventLog& log, const std::string& 
 }
 std::wstring saveReport(const Engine& e, const EventLog& log, const std::string& extra) {
     auto dir = join(dataDir(), L"reports"); CreateDirectoryW(dir.c_str(), nullptr); auto t = reportText(e, log, extra), when = timeText(unixNow()); std::replace(when.begin(), when.end(), ':', '-'); auto f = join(dir, W("Anarchy report " + when + ".txt")); return writeText(f, t) ? f : L"";
-}
-std::string hideNames(std::string t, const std::wstring& user, const std::wstring& pc) {
-    auto swap = [&](const std::string& what, const char* with, bool word) { if (what.size() < 2) return; auto low = lower(t), w = lower(what); std::string out; size_t a = 0; auto letter = [](char c) { return isalnum((unsigned char)c) || c == '_' || (unsigned char)c > 127; }; for (size_t i; (i = low.find(w, a)) != std::string::npos;) { bool whole = !word || ((!i || !letter(t[i - 1])) && (i + w.size() >= t.size() || !letter(t[i + w.size()]))); out.append(t, a, i - a); if (whole) out += with; else out.append(t, i, w.size()); a = i + w.size(); } out.append(t, a); t = std::move(out); };
-    swap("\\Users\\" + U(user), "\\Users\\(user)", false); swap("\\\\Users\\\\" + U(user), "\\\\Users\\\\(user)", false); swap("/Users/" + U(user), "/Users/(user)", false); if (user.size() >= 4) swap(U(user), "(user)", true); if (pc.size() >= 4) swap(U(pc), "(pc)", true); return t;
-}
-Bytes makeZip(const std::vector<std::pair<std::string, std::string>>& files) {
-    static const auto table = [] { std::array<u32, 256> r{}; for (u32 i = 0; i < 256; i++) { u32 c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1; r[i] = c; } return r; }(); Bytes z, dir; auto n = [](Bytes& b, u64 v, int size) { while (size--) { b.push_back((u8)v); v >>= 8; } }; SYSTEMTIME s; GetLocalTime(&s); u32 stamp = (u32)((s.wYear - 1980) << 9 | s.wMonth << 5 | s.wDay) << 16 | (s.wHour << 11 | s.wMinute << 5 | s.wSecond / 2);
-    for (auto& [name, data] : files) { u32 c = ~0u; for (u8 b : data) c = table[(c ^ b) & 255] ^ (c >> 8); c = ~c; u32 at = (u32)z.size(); auto common = [&](Bytes& b) { n(b, 20, 2); n(b, 0x800, 2); n(b, 0, 2); n(b, stamp, 4); n(b, c, 4); n(b, data.size(), 4); n(b, data.size(), 4); n(b, name.size(), 2); n(b, 0, 2); }; n(z, 0x04034b50, 4); common(z); z.insert(z.end(), name.begin(), name.end()); z.insert(z.end(), data.begin(), data.end()); n(dir, 0x02014b50, 4); n(dir, 20, 2); common(dir); n(dir, 0, 6); n(dir, 0, 4); n(dir, at, 4); dir.insert(dir.end(), name.begin(), name.end()); }
-    u32 start = (u32)z.size(); z.insert(z.end(), dir.begin(), dir.end()); n(z, 0x06054b50, 4); n(z, 0, 4); n(z, files.size(), 2); n(z, files.size(), 2); n(z, dir.size(), 4); n(z, start, 4); n(z, 0, 2); return z;
 }
 std::wstring exportTestPack(const Engine& e, const EventLog& log, const std::optional<PreLaunch>& pre, const std::string& scan, const std::string& notes, std::wstring folder, std::string& error) {
     std::vector<std::pair<std::string, std::string>> f; std::string t = std::string(policy::kName) + " " + policy::kVersion + " test pack, " + timeText(unixNow()) + " UTC\r\n\r\n"; const std::wstring V = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"; auto reg = [](const std::wstring& k, const wchar_t* v) { auto x = regGet(HKEY_LOCAL_MACHINE, k, v); return x ? x->type == REG_DWORD ? std::to_string(x->dword()) : U(x->str()) : std::string("?"); };

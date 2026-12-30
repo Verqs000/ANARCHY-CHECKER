@@ -4,21 +4,9 @@
 #include <aclapi.h>
 #include <sddl.h>
 namespace anarchy {
-static std::wstring sidOfUser() { HANDLE t; if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return {}; Handle o(t); Bytes b(256); DWORD n; if (!GetTokenInformation(t, TokenUser, b.data(), 256, &n)) return {}; LPWSTR s; if (!ConvertSidToStringSidW(((TOKEN_USER*)b.data())->User.Sid, &s)) return {}; std::wstring r = s; LocalFree(s); return r; }
-bool lockProcess(HANDLE h, u32 deny) {
-    // The deny entry comes first; the OWNER RIGHTS entry stops the owner from simply rewriting this list.
-    u32 allow = PROCESS_ALL_ACCESS & ~deny; auto a = W(hexnum(allow)); std::wstring s = L"D:P(D;;" + W(hexnum(deny)) + L";;;WD)(A;;" + a + L";;;" + sidOfUser() + L")(A;;" + a + L";;;SY)(A;;" + a + L";;;BA)(A;;0x20000;;;OW)";
-    PSECURITY_DESCRIPTOR sd; if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(s.c_str(), 1, &sd, nullptr)) return false; bool ok = SetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, sd); LocalFree(sd); return ok;
-}
 static std::string sddl(HANDLE h) { DWORD n = 0; GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, nullptr, 0, &n); Bytes b(n); LPWSTR s; if (!n || !GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, b.data(), n, &n) || !ConvertSecurityDescriptorToStringSecurityDescriptorW(b.data(), 1, DACL_SECURITY_INFORMATION, &s, nullptr)) return {}; auto r = U(s); LocalFree(s); return r; }
 /// Tries what an injector would need. The debug privilege bypasses the list, so it is dropped for the test.
 static bool refused(u32 pid) { enablePrivilege(L"SeDebugPrivilege", false); Handle h(OpenProcess(PROCESS_VM_WRITE | PROCESS_VM_OPERATION, FALSE, pid)); return !h; }
-bool hardenSelf() {
-    Handle me(OpenProcess(WRITE_DAC | READ_CONTROL, FALSE, GetCurrentProcessId())); bool ok = me && lockProcess(me, kInjectRights | PROCESS_VM_READ | PROCESS_DUP_HANDLE);
-    // Only Microsoft-independent settings that cannot break graphics drivers: no old-style input hooks, no DLLs from network or low-trust places.
-    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY x{}; x.DisableExtensionPoints = 1; SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, &x, sizeof x);
-    PROCESS_MITIGATION_IMAGE_LOAD_POLICY i{}; i.NoRemoteImages = 1; i.NoLowMandatoryLabelImages = 1; i.PreferSystem32Images = 1; SetProcessMitigationPolicy(ProcessImageLoadPolicy, &i, sizeof i); return ok;
-}
 namespace {
 struct ProcessGuard : Module {
     ProcessGuard() : Module("process-guard", "Game Process Lock", "Refuses outside access to the game's memory, closes handles that untrusted programs hold, and closes the game if protection stops.", 2, true) {}
