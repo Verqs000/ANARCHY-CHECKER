@@ -56,5 +56,5 @@ struct SelfGuard : Module {
 };
 }
 std::unique_ptr<Module> makeSystemGuard() { return std::make_unique<SystemGuard>(); } std::unique_ptr<Module> makeSelfGuard() { return std::make_unique<SelfGuard>(); }
-void addAllModules(Engine& e) { e.modules.push_back(makeProcessGuard()); e.modules.push_back(makeCodeGuard()); e.modules.push_back(makeManagedGuard()); e.modules.push_back(makeGameLink()); e.modules.push_back(makeSteamVrGuard()); e.modules.push_back(makeTrackingGuard()); e.modules.push_back(makeSystemGuard()); e.modules.push_back(makeNetworkGuard()); e.modules.push_back(makeSelfGuard()); }
+void addAllModules(Engine& e) { e.modules.push_back(makeProcessGuard()); e.modules.push_back(makeCodeGuard()); e.modules.push_back(makeManagedGuard()); e.modules.push_back(makeGameLink()); e.modules.push_back(makeSteamVrGuard()); e.modules.push_back(makeTrackingGuard()); e.modules.push_back(makeSystemGuard()); e.modules.push_back(makeNetworkGuard()); e.modules.push_back(makeUsbGuard()); e.modules.push_back(makeSelfGuard()); }
 }

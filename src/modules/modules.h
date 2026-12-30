@@ -10,5 +10,6 @@ std::unique_ptr<Module> makeTrackingGuard();     // live poses: play space, reac
 std::unique_ptr<Module> makeGameLink();          // in-game guard connection
 std::unique_ptr<Module> makeSystemGuard();       // running programs, hollowed processes, drivers
 std::unique_ptr<Module> makeNetworkGuard();      // lag switches: network card, firewall, stalls, scripts
+std::unique_ptr<Module> makeUsbGuard();          // USB sticks and programmable boards
 std::unique_ptr<Module> makeSelfGuard();         // the checker itself
 }

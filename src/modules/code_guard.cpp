@@ -3,11 +3,12 @@
 //   2. Are the code bytes in memory still the bytes in that file?
 #include "modules.h"
 #include "../core/pe.h"
+#include "../core/inject.h"
 #include <algorithm>
 namespace anarchy {
 namespace {
 struct FileCode { Bytes file; std::optional<Pe> pe; std::vector<Pe::Dir> skip; };
-struct Watched { std::string label; bool game = false, jit = false; u32 pid = 0; Handle h; MemoryMap map; std::map<u64, std::wstring> paths; std::set<std::wstring> judged; std::set<u64> badRegions; std::map<u64, std::string> checkedImages; size_t cursor = 0; double lastFull = 0; int images = 0, sections = 0; };
+struct Watched { std::string label; bool game = false, jit = false; u32 pid = 0; Handle h; MemoryMap map; std::map<u64, std::wstring> paths; std::set<std::wstring> judged; std::set<u64> badRegions; std::map<u64, std::string> checkedImages; std::map<u64, std::pair<u64, double>> searched; size_t cursor = 0; double lastFull = 0; int images = 0, sections = 0; };
 struct CodeGuard : Module {
     CodeGuard() : Module("code-guard", "Code Verification", "Checks that everything running inside Gorilla Tag and SteamVR comes from Steam or a trusted publisher, and that no code byte was changed.", 2, true) {}
     std::vector<Watched> w; double nextFind = 0; std::map<std::wstring, std::shared_ptr<FileCode>> files; double cacheBytes = 0; std::set<std::wstring> hooksNoted;
@@ -77,9 +78,17 @@ struct CodeGuard : Module {
             else if (!x.jit) { x.badRegions.insert(r.base); if (std::all_of(b.begin(), b.begin() + n, [](u8 c) { return !c; })) continue; e.report({ name, "hidden-code", sub, "Executable memory that belongs to no file was found in " + x.label, r.size >= 0x10000 ? .65 : .4, false, ev, {}, {} }); } }
         for (auto& t : threads(x.pid)) { if (!t.start || x.map.image(t.start)) continue; auto r = x.map.region(t.start); if (!r || !r->exec()) continue; e.report({ name, "hidden-thread", fmt("memory:%u:%llx", x.pid, (unsigned long long)r->alloc), "A thread in " + x.label + " was started from code that belongs to no file", .75, false, { {"thread", std::to_string(t.tid)}, {"start", hexnum(t.start)}, {"in", x.label} }, {}, {} }); }
     }
+    /// Mapped code whose header was wiped, also between the code a game's engine makes for itself. Every block is looked at again after a minute or when it grows.
+    void wiped(Engine& e, Watched& x) {
+        struct Block { u64 size = 0; bool exec = false; std::vector<const Region*> r; }; std::map<u64, Block> all; for (auto& r : x.map.regions) { if (r.type == MEM_IMAGE) continue; auto& b = all[r.alloc]; b.exec |= r.exec(); b.size += r.size; if (r.readable()) b.r.push_back(&r); } double now = nowSeconds(), until = now + .012; auto win = lower(windowsDir()) + L"\\"; std::map<u64, int> known; Bytes m;
+        auto lib = [&](u64 a) { auto i = x.map.image(a); if (!i) return -1; auto k = known.find(i->base); if (k == known.end()) k = known.emplace(i->base, istarts(i->path, win) ? (int)known.size() : -1).first; if (k->second < 0) return -1; auto r = x.map.region(a); return r && r->exec() ? k->second : -1; };
+        for (auto i = x.searched.begin(); i != x.searched.end();) i = all.count(i->first) ? std::next(i) : x.searched.erase(i);
+        for (auto& [at, b] : all) { if (!b.exec) continue; auto& d = x.searched[at]; if (d.first == b.size && now - d.second < 60) continue; if (nowSeconds() > until) break; d = { b.size, now }; u64 left = 16u << 20; for (auto r : b.r) { if (!left) break; m.resize((size_t)std::min(r->size, left)); left -= m.size(); size_t n = readMem(x.h, r->base, m.data(), m.size()); m.resize(n); auto f = findImportList(m, r->base, lib); if (!f.found()) continue;
+            e.report({ name, "wiped-library", fmt("memory:%u:%llx", x.pid, (unsigned long long)at), "Code was put into " + x.label + " with its name and header wiped. It brings its own list of Windows functions, as injected libraries do", .8, false, { {"address", hexnum(at)}, {"size", std::to_string(b.size)}, {"functions", std::to_string(f.functions)}, {"libraries", std::to_string(f.libraries)}, {"in", x.label} }, {}, {} }); break; } }
+    }
     void tick(Engine& e, Session& s) override {
         if (nowSeconds() > nextFind) { find(e); nextFind = nowSeconds() + 5; } int libs = 0, sec = 0; bool unread = false;
-        for (auto& x : w) { if (x.game) { s.refresh(); x.map = s.map; } else x.map = MemoryMap::capture(x.h, x.paths); if (x.map.images.empty()) { unread = true; continue; } for (auto& i : x.map.images) judgeImage(e, x, i); hiddenCode(e, x);
+        for (auto& x : w) { if (x.game) { s.refresh(); x.map = s.map; } else x.map = MemoryMap::capture(x.h, x.paths); if (x.map.images.empty()) { unread = true; continue; } for (auto& i : x.map.images) judgeImage(e, x, i); hiddenCode(e, x); wiped(e, x);
             // Code bytes: at most 25 ms per process per pass, continuing where the last pass stopped, so it never costs the game a frame.
             double until = nowSeconds() + .025; size_t n = x.map.images.size(); for (size_t k = 0; k < n && nowSeconds() < until; k++) { auto& i = x.map.images[x.cursor++ % n]; verifyCode(e, x, i); } libs += (int)n; sec += x.sections; }
         if (unread && !w.empty() && w[0].map.images.empty()) throw std::runtime_error("the game's memory cannot be read"); e.detail(*this, fmt("%zu programs · %d libraries · %d code sections compared", w.size(), libs, sec), unread);

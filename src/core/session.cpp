@@ -1,6 +1,7 @@
 #include "session.h"
 #include "policy.h"
 #include "lag.h"
+#include "inject.h"
 #include "scripts.h"
 #include "vrclient.h"
 #include "live.h"
@@ -106,6 +107,8 @@ PreLaunch runPreLaunch(TrustService& trust, EventLog& log, const std::function<v
     status("Checking Windows"); auto s = securityState(); std::string bad; if (policy::kBlockTestSigning && s.testSigning) bad = "Test signing is on, so unsigned drivers can load. Turn it off: bcdedit /set testsigning off, then restart"; if (s.known && s.integrityOff) bad = "Windows is not checking driver signatures"; if (policy::kBlockKernelDebugger && s.debugger) bad = "A kernel debugger is attached";
     add(!bad.empty() ? Check::Block : Check::Ok, "Driver signing", bad.empty() ? "Windows only loads signed drivers" : bad); std::string weak; if (s.secureBoot == 0) weak += "Secure Boot is off. "; if (s.memoryIntegrity == 0) weak += "Memory Integrity is off. "; if (s.driverBlocklist == 0) weak += "The vulnerable-driver blocklist is off. "; if (s.dmaProtection == 0) weak += "Kernel DMA protection is off. "; add(weak.empty() ? Check::Ok : Check::Warn, "Kernel protection", weak.empty() ? "Secure Boot and Memory Integrity are on" : weak + "Turning these on makes kernel and DMA cheats much harder");
     for (auto& d : pciDevices()) { double w; auto why = dmaSuspicion(d, w); if (w >= .3) add(Check::Warn, "Hardware", U(d.name) + " " + why); }
+    { std::string stick, disk, board; for (auto& u : usbPrograms()) { auto v = trust.evaluate(u.path); if (v.trusted() || v.kind == Trust::SignedOther) continue; auto& t = u.kind == DriveKind::Stick ? stick : disk; t += (t.empty() ? "" : ", ") + U(fileName(u.path)); } for (auto& d : usbDevices()) { double w; auto why = usbSuspicion(d, w); if (w >= .3) board += (board.empty() ? "" : ". ") + (d.name.empty() ? d.key() : U(d.name)) + " " + why; }
+      if (!stick.empty()) add(Check::Block, "USB stick", "Unknown programs are running from a USB stick. Close them: " + stick); else if (!disk.empty() || !board.empty()) add(Check::Warn, "USB", (disk.empty() ? "" : "Unknown programs are running from a USB disk: " + disk + ". ") + board); else add(Check::Ok, "USB", "No unknown program runs from USB, and no programmable keyboard is plugged in"); }
     auto hooks = launchHooks(); std::string hs; bool hb = false; for (auto& h : hooks) { hs += (hs.empty() ? "" : "; ") + h.what + " = " + h.value; hb |= h.block; } add(hooks.empty() ? Check::Ok : hb ? Check::Block : Check::Warn, "Start-up hooks", hooks.empty() ? "Nothing is set to load itself into the game" : hs);
     std::string xr; bool xb = false; for (auto& [n, lib] : openXrLayers()) { if (!exists(lib)) continue; auto v = trust.evaluate(lib); if (v.trusted()) continue; xb |= !v.isSigned(); xr += (xr.empty() ? "" : "; ") + n + " (" + v.detail + ")"; } if (!xr.empty()) add(xb ? Check::Block : Check::Warn, "OpenXR layers", "These sit between the headset and games and can change tracking: " + xr);
     status("Checking the connection"); auto fw = gameFirewallBlocks(join(p.app->dir, policy::kGameExe), true); std::string sc; for (auto& x : runningScripts()) if (x.use != ScriptUse::None) sc += (sc.empty() ? "" : "; ") + (x.file.empty() ? U(x.name) : U(fileName(x.file))) + ": " + x.why; std::string fs; for (auto& n : fw) fs += (fs.empty() ? "" : ", ") + n;

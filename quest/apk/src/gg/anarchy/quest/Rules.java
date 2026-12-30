@@ -32,6 +32,9 @@ final class Rules {
     /** Setting -> value it had, for every one that is different now. */
     static Map<String, String> menuChanges(Map<String, String> was, Map<String, String> now) { Map<String, String> r = new TreeMap<>(); for (Map.Entry<String, String> e : now.entrySet()) if (!Objects.equals(was.get(e.getKey()), e.getValue())) r.put(e.getKey(), was.get(e.getKey())); for (String k : was.keySet()) if (!now.containsKey(k)) r.put(k, was.get(k)); return r; }
 
+    /** Something plugged into the headset. Kinds are USB's own class numbers: 3 = keyboard or mouse, 8 = storage, 2 and 224 = network. */
+    static int usbLevel(int kind, boolean during) { return kind == 3 || kind == 8 || kind == 2 || kind == 224 ? during ? 2 : 1 : during ? 1 : 0; }
+    static String usbKind(int kind) { return kind == 3 ? "a keyboard or mouse" : kind == 8 ? "a USB stick or disk" : kind == 2 || kind == 224 ? "a network device" : kind == 1 ? "a sound device" : "a USB device"; }
     /** Apps that show a PC's picture in the headset. With one of them the game may not be running on the headset at all. */
     static boolean streaming(String p) { String n = p.toLowerCase(Locale.ROOT); return n.contains("xrstreaming") || n.contains("virtualdesktop") || n.contains("steamlink") || n.contains("alvr") || n.contains("moonlight") || n.contains("immersed"); }
     static boolean shell(String p) { return p.startsWith("com.oculus.") || p.startsWith("com.meta.") || p.startsWith("com.android.") || p.startsWith("com.facebook."); }

@@ -43,6 +43,7 @@ the player's PC, not confirmed by Steam.
 | Cheat apps under a harmless name | Every app from outside the store is opened: permissions, libraries, apps carried inside, and words in its code that only make sense in a tool aimed at the game, the headset's settings or the connection |
 | APK files waiting to be installed | Found in Downloads and everywhere in shared storage, also inside archives or renamed to look like something else. Can be deleted from the Findings page |
 | Apps nobody notices | Other accounts on the headset, switched-off apps, device managers, active accessibility services, and which apps may install from unknown sources |
+| USB sticks, keyboards and network adapters in the headset | Listed at the start and reported when plugged in during the match |
 | Apps left running in the background | Closed before the match |
 | Playing through a PC (Link, Virtual Desktop, Steam Link) | Reported when opened; the PC game running is reported too |
 | VPN and PC hotspot | Refused or reported |

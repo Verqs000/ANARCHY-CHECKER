@@ -55,7 +55,7 @@ void Table::line(Player& p, const std::string& l) {
     if (!ok) { if (!p.broken) put(p, { "Match", "Record", "Not valid", "The record of this match was changed or came from something else", Grade::Strong, unixNow() }); p.broken = true; return; } if (p.broken) return; p.prev = f[7]; auto& k = f[4]; int lv = atoi(f[5].c_str()); i64 when = atoll(f[1].c_str()) / 1000;
     p.locked |= k == "locked"; p.locked &= k != "lock-failed"; p.ended |= k == "end"; if (k == "beat") p.inGame = f[6].find("game open") != std::string::npos; if (k == "game-opened") p.inGame = true; if (k == "wifi-off") p.wifiOff++;
     if (k == "stall" || (k == "dropped" && lv)) { p.stalls++; if (p.stalls == 4) put(p, { "Network", "Connection", "Keeps stopping", "The connection stopped four times. Weak Wi-Fi does that, and so does a lag switch", Grade::Look, when }); return; }
-    if (lv > 0) put(p, { "Match", k == "wifi-off" ? "Wi-Fi" : k == "setting" || k == "menu-setting" || k == "debug-on" ? "Settings" : k == "tampering" ? "Root or Frida" : k == "event" ? "Checker" : "Headset", lv >= 3 ? "Not allowed" : lv == 2 ? "Suspicious" : "Noted", f[6], lv >= 3 ? Grade::Strong : lv == 2 ? Grade::Look : Grade::Note, when });
+    if (lv > 0) put(p, { "Match", k == "wifi-off" ? "Wi-Fi" : k == "setting" || k == "menu-setting" || k == "debug-on" ? "Settings" : k == "tampering" ? "Root or Frida" : k == "usb" ? "USB" : k == "event" ? "Checker" : "Headset", lv >= 3 ? "Not allowed" : lv == 2 ? "Suspicious" : "Noted", f[6], lv >= 3 ? Grade::Strong : lv == 2 ? Grade::Look : Grade::Note, when });
 }
 /// Everyone on one version has the same files, so a changed game stands out without a list of good ones.
 void Table::compare(Player& p, i64 now) {

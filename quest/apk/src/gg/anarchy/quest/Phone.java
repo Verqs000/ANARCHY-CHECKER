@@ -15,6 +15,12 @@ import org.json.*;
 
 /** What an ordinary app may read about the headset. */
 final class Phone {
+    /** What is plugged into the headset: name -> USB class. Needs no permission. */
+    static Map<String, Integer> plugged(Context c) {
+        Map<String, Integer> r = new TreeMap<>(); try { android.hardware.usb.UsbManager m = c.getSystemService(android.hardware.usb.UsbManager.class); if (m != null) for (android.hardware.usb.UsbDevice d : m.getDeviceList().values()) { int k = d.getDeviceClass(); for (int i = 0; i < d.getInterfaceCount(); i++) { int x = d.getInterface(i).getInterfaceClass(); if (k == 0 || k == 239 || x == 3 || x == 8) k = x; } String n = d.getProductName(); r.put((n == null ? "device" : n) + String.format(" (%04x:%04x)", d.getVendorId(), d.getProductId()), k); } } catch (RuntimeException e) { }
+        try { for (int i : android.view.InputDevice.getDeviceIds()) { android.view.InputDevice d = android.view.InputDevice.getDevice(i); if (d != null && d.isExternal() && !d.isVirtual() && d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC) r.put(d.getName(), 3); } } catch (RuntimeException e) { }
+        return r;
+    }
     static Map<String, String> props() throws IOException {
         Process p = new ProcessBuilder("getprop").redirectErrorStream(true).start(); ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[16384]; try (InputStream i = p.getInputStream()) { for (int n; (n = i.read(b)) > 0; ) o.write(b, 0, n); } String t = new String(o.toByteArray(), StandardCharsets.UTF_8); if (t.length() < 500) throw new IOException("settings are not readable"); return Rules.parseProps(t);
     }

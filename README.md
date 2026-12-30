@@ -25,6 +25,14 @@ refuses, forward that TCP port by hand. Each player has a permanent ID: a key ma
 Windows account or PC gives a new ID; the host then points out a name or Steam account it knows under another ID. The Steam account is read from
 the player's PC, not confirmed by Steam.
 
+## Injectors and USB
+Injectors are caught by what they leave in the game, not by name, whether the cheat is written in C++, C# or anything else: an unknown library, a library
+copied in without Windows knowing, one whose name and header were wiped (its list of Windows functions gives it away), threads without a file, changed
+code and redirected function pointers. Libraries loaded through Windows start-up hooks and OpenXR layers are checked before the match.
+
+For USB it reports unknown programs that run from a stick, a stick pulled out while its program still runs, programmable boards that act as a keyboard, and
+everything plugged in during the match. The deep scan also lists such boards used earlier.
+
 ## Lag switches
 The checker notices the network card being switched off, the cable or Wi-Fi dropping again and again, firewall rules that cut the game off (switched
 off again at once), programs with a packet catcher, and moments where nothing arrives while the PC keeps sending. Scripts are judged by what they do,

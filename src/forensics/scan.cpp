@@ -1,5 +1,6 @@
 #include "../core/reinstall.h"
 #include "../core/lag.h"
+#include "../core/inject.h"
 #include "../core/scripts.h"
 #include "../core/policy.h"
 #include "../core/kernel.h"
@@ -126,6 +127,7 @@ std::string drivers(Ctx& c, bool& ok) {
 }
 std::string devices(Ctx& c, bool&) {
     int n = 0; for (auto& d : pciDevices()) { n++; double w; auto y = dmaSuspicion(d, w); if (!y.empty()) c.add({ "Hardware", "PCI devices", U(d.name.empty() ? d.id : d.name), U(d.id), "Possible DMA card", "It " + y, 0, w >= .5 ? Grade::Strong : w >= .3 ? Grade::Look : Grade::Note }); }
+    { std::set<std::string> here; for (auto& d : usbDevices()) here.insert(d.key()); for (auto& d : usbDevices(false)) { n++; double w; auto y = usbSuspicion(d, w); if (!y.empty()) c.add({ "Hardware", "USB devices", d.name.empty() ? d.key() : U(d.name), d.key(), here.count(d.key()) ? "Programmable device, plugged in" : "Programmable device, used before", "It " + y + ". Honest projects and home-made trackers use such boards too", 0, w >= .3 ? Grade::Look : Grade::Note }); } }
     query(L"Microsoft-Windows-Partition/Diagnostic", W(fmt("*[System[(EventID=1006) and TimeCreated[timediff(@SystemTime) <= %lld]]]", (long long)(unixNow() - c.since) * 1000)), [&](const WinEvent& e) { if (e.at("BusType") != "7") return; n++; auto cap = strtoull(e.at("Capacity").c_str(), nullptr, 10); c.add({ "Hardware", "USB drives", e.at("Manufacturer") + " " + e.at("Model"), "", cap ? "USB drive connected" : "USB drive removed", "A cheat run from a USB drive leaves no file behind", e.time, !cap && e.time > unixNow() - 3600 ? Grade::Look : Grade::Note }); }, 200); return fmt("%d records", n);
 }
 std::string vr(Ctx& c, bool& ok) {
