@@ -1,2 +1,0 @@
-#include <windows.h>
-QUEST_APK RCDATA "../prebuilt/AnarchyQuest.apk"

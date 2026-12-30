@@ -12,15 +12,15 @@ guard that runs inside the game.
 | Rules | `src/core/policy.h`, `src/core/vrsettings.cpp`, `plugin/Anarchy.Guard/Logic.cs` | The policy. Compiled in, no settings file |
 
 
-**Playing on a standalone Quest?** See [Anarchy Quest](quest/README.md): a referee's host, a player's program and a headset app.
+**Playing on a standalone Quest?** See [Anarchy Quest](https://github.com/Verqs000/ANARCHY-QUEST): a referee's host, a player's program and a headset app.
 
 ## Referee
 
 1. **Referee:** open the host and press *Start hosting*. Send the join code to the players.
 2. **Player:** open the *Referee* page, type a name, paste the code, press *Log in*. The referee presses *Let in*. Known players can come straight in.
-3. The referee sees each player's checks, findings and live state, can ask for a deep scan (Steam), and can save a report or ban someone.
+3. The referee sees each player's checks, findings and live state, can ask for a deep scan, and can save a report or ban someone.
 
-There is no paid server. The referee's PC takes the connections itself and asks the router to open one port (Steam 47821, Quest 47820). If the router
+There is no paid server. The referee's PC takes the connections itself and asks the router to open one port (TCP 47821). If the router
 refuses, forward that TCP port by hand. Each player has a permanent ID: a key made on their PC, so nobody can log in as somebody else. A new
 Windows account or PC gives a new ID; the host then points out a name or Steam account it knows under another ID. The Steam account is read from
 the player's PC, not confirmed by Steam.

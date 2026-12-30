@@ -24,13 +24,10 @@ jobs:
           Copy-Item old/winhttp.dll build/old-winhttp.dll
       - name: Tests on real Windows
         run: build/tests.exe
-      - name: Anarchy Quest tests on real Windows
-        if: always()
-        run: build/questtests.exe
-      - name: The released Quest and host programs start
+      - name: The released host program starts
         if: always()
         run: |
-          foreach ($n in "AnarchyQuest", "AnarchyQuestHost", "AnarchyHost") {
+          foreach ($n in "AnarchyHost") {
             $p = Start-Process "release/$n.exe" -PassThru
             Start-Sleep 6
             if ($p.HasExited) { Get-Content "$env:LOCALAPPDATA/$n/last-crash.txt" -ErrorAction SilentlyContinue; throw "$n closed by itself (code $($p.ExitCode))" }
