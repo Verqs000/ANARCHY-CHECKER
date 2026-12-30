@@ -10,6 +10,9 @@ guard that runs inside the game.
 | Forensics | `src/forensics` | 20 sources in Windows, joined into findings with a grade |
 | Rules | `src/core/policy.h`, `src/core/vrsettings.cpp`, `plugin/Anarchy.Guard/Logic.cs` | The policy. Compiled in, no settings file |
 
+
+**Playing on a standalone Quest?** See [Anarchy Quest](quest/README.md): a referee's host, a player's program and a headset app.
+
 ## How it follows game updates
 Steam keeps a signed list of every file in each build. The checker compares the game with the list for the installed build, so a
 Gorilla Tag update needs no new checker. If an update renames something the in-game guard uses, only that check switches off, and

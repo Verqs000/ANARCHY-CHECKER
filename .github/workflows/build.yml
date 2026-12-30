@@ -24,6 +24,19 @@ jobs:
           Copy-Item old/winhttp.dll build/old-winhttp.dll
       - name: Tests on real Windows
         run: build/tests.exe
+      - name: Anarchy Quest tests on real Windows
+        if: always()
+        run: build/questtests.exe
+      - name: The released Quest programs start
+        if: always()
+        run: |
+          foreach ($n in "AnarchyQuest", "AnarchyQuestHost") {
+            $p = Start-Process "release/$n.exe" -PassThru
+            Start-Sleep 6
+            if ($p.HasExited) { Get-Content "$env:LOCALAPPDATA/$n/last-crash.txt" -ErrorAction SilentlyContinue; throw "$n closed by itself (code $($p.ExitCode))" }
+            "window: $((Get-Process -Id $p.Id).MainWindowTitle)"
+            Stop-Process -Id $p.Id
+          }
       - name: The released exe starts
         if: always()
         run: |

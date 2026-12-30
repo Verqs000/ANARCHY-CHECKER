@@ -6,18 +6,12 @@
 #include "core/vrclient.h"
 #include "modules/modules.h"
 #include "forensics/scan.h"
-#include <imgui.h>
-#include <imgui_internal.h>
+#include "widgets.h"
 #include <shellapi.h>
 #include <algorithm>
 #include <thread>
 namespace anarchy::ui {
 namespace {
-constexpr ImU32 rgb(u32 h, u32 a = 255) { return IM_COL32(h >> 16 & 255, h >> 8 & 255, h & 255, a); }
-// One blue family; green, amber and red are kept for meaning only.
-constexpr ImU32 kBg = rgb(0x07101F), kSide = rgb(0x0A1629), kCard = rgb(0x0E1D36), kCardHi = rgb(0x142847), kLine = rgb(0x1D3558), kBlue = rgb(0x2F7BFF), kBlueHi = rgb(0x5A9BFF), kText = rgb(0xE8F0FF), kDim = rgb(0x8FA6C9), kGood = rgb(0x35D0A5), kWarn = rgb(0xFFB84D), kBad = rgb(0xFF5C6C);
-ImVec4 v4(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
-ImFont *fBody, *fBold, *fTitle, *fSmall; float S = 1;
 struct App {
     TrustService trust; EventLog log{ join(dataDir(), L"logs") }; Engine engine{ trust, log }; std::thread work; std::atomic<bool> busy{ false }, cancel{ false }; std::mutex m; std::string status, message; bool messageBad = false; std::optional<PreLaunch> pre; std::optional<fx::Result> scan; fx::Progress prog; bool scanning = false; int days = 30;
     std::vector<Quarantined> vault; std::vector<Event> events; double nextEvents = 0; SecurityState sec; bool secDone = false; std::optional<VrRules> rules; Gpu gpu; std::string rulesNote; bool wasRunning = false, closing = false; int page = 0;
@@ -33,17 +27,6 @@ void start() {
         A->step("Adding the in-game guard"); if (auto e = guard::install(app->dir); !e.empty()) { guard::uninstall(app->dir, 2); A->say("The game was not started. The in-game guard could not be added: " + e, true); return; }
         A->step("Starting Gorilla Tag through Steam"); std::string err; auto s = launchGame(*app, A->cancel, err); if (!s) { guard::uninstall(app->dir, 2); A->say(err, true); return; } if (!A->engine.start(std::move(s))) { guard::uninstall(app->dir, 2); A->say("Protection could not be started", true); } });
 }
-// ---- building blocks ----
-float px(float v) { return v * S; }
-void text(ImFont* f, ImU32 c, const char* t) { ImGui::PushFont(f); ImGui::PushStyleColor(ImGuiCol_Text, c); ImGui::TextUnformatted(t); ImGui::PopStyleColor(); ImGui::PopFont(); }
-void wrap(ImU32 c, const std::string& t, ImFont* f = nullptr) { if (f) ImGui::PushFont(f); ImGui::PushStyleColor(ImGuiCol_Text, c); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(t.data(), t.data() + t.size()); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); if (f) ImGui::PopFont(); }
-bool button(const char* l, bool primary = false, ImVec2 sz = {}) { if (primary) { ImGui::PushStyleColor(ImGuiCol_Button, v4(kBlue)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, v4(kBlueHi)); ImGui::PushStyleColor(ImGuiCol_ButtonActive, v4(rgb(0x1F63DB))); } bool r = ImGui::Button(l, sz); if (primary) ImGui::PopStyleColor(3); return r; }
-void dot(ImU32 c, float r = 4.5f) { auto p = ImGui::GetCursorScreenPos(); float h = ImGui::GetTextLineHeight(); ImGui::GetWindowDrawList()->AddCircleFilled({ p.x + px(r), p.y + h / 2 }, px(r), c, 20); ImGui::Dummy({ px(r * 2 + 4), h }); ImGui::SameLine(0, px(4)); }
-bool card(const char* id, ImVec2 size = { 0, 0 }) { ImGui::PushStyleColor(ImGuiCol_ChildBg, v4(kCard)); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { px(18), px(14) }); return ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding | (size.y == 0 ? ImGuiChildFlags_AutoResizeY : 0) | ImGuiChildFlags_Borders); }
-void endCard() { ImGui::EndChild(); ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
-void title(const char* t, const char* sub) { text(fTitle, kText, t); wrap(kDim, sub); ImGui::Dummy({ 0, px(8) }); }
-void logo(ImVec2 c, float r, ImU32 col) { auto d = ImGui::GetWindowDrawList(); d->PathLineTo({ c.x, c.y - r }); d->PathLineTo({ c.x + r * .82f, c.y - r * .68f }); d->PathLineTo({ c.x + r * .82f, c.y + r * .05f }); d->PathBezierCubicCurveTo({ c.x + r * .8f, c.y + r * .6f }, { c.x + r * .35f, c.y + r * .85f }, { c.x, c.y + r }); d->PathBezierCubicCurveTo({ c.x - r * .35f, c.y + r * .85f }, { c.x - r * .8f, c.y + r * .6f }, { c.x - r * .82f, c.y + r * .05f }); d->PathLineTo({ c.x - r * .82f, c.y - r * .68f }); d->PathFillConvex(col); ImVec2 a{ c.x, c.y - r * .5f }, b{ c.x + r * .42f, c.y + r * .5f }, e{ c.x - r * .42f, c.y + r * .5f }; d->AddLine(a, b, rgb(0xFFFFFF), r * .17f); d->AddLine(a, e, rgb(0xFFFFFF), r * .17f); d->AddLine({ c.x - r * .27f, c.y + r * .17f }, { c.x + r * .27f, c.y + r * .17f }, rgb(0xFFFFFF), r * .15f); }
-void stat(const char* id, const char* label, const std::string& value, ImU32 c, float w) { card(id, { w, px(76) }); text(fSmall, kDim, label); text(fBold, c, value.c_str()); endCard(); }
 ImU32 levelColor(Level l) { return l == Level::Confirmed ? kBad : l >= Level::Suspicious ? kWarn : kDim; } ImU32 gradeColor(fx::Grade g) { return g >= fx::Grade::Strong ? kBad : g == fx::Grade::Look ? kWarn : kDim; }
 
 void dashboard() {
@@ -130,13 +113,6 @@ void diagnostics() {
 }
 void about() { title("About", "Anarchy Checker v3"); card("a"); wrap(kText, std::string("Version ") + policy::kVersion + ", rules revision " + std::to_string(policy::kRevision)); wrap(kDim, "The rules are part of the program: there is no settings file that weakens them. Game updates are followed through Steam's own file lists, so nothing has to be updated by hand."); endCard(); card("b"); text(fBold, kText, "What it cannot do"); wrap(kDim, "No checker that runs on a player's own PC can stop every cheat. Someone with full control of Windows, a cheat inside the Windows kernel, or a second computer reading memory over a DMA card can stay out of reach. The checker makes those harder and looks for their traces.\n\nFindings are evidence, not a sentence. \"Proof\" has no innocent explanation; everything else should be looked at by a person."); endCard(); card("c"); text(fBold, kText, "Privacy"); wrap(kDim, "Nothing is sent anywhere. Reports are saved on this PC and go only where you send them."); if (button("Open data folder")) openFolder(dataDir()); endCard(); }
 struct PageDef { const char* name; void (*draw)(); }; const PageDef P[] = { { "Dashboard", dashboard }, { "Protection", protection }, { "SteamVR rules", steamvr }, { "Forensics", forensics }, { "Events", eventsPage }, { "Quarantine", quarantine }, { "Clean install", cleanInstall }, { "Diagnostics", diagnostics }, { "About", about } };
-}
-void loadFonts(float scale) {
-    S = scale; auto& io = ImGui::GetIO(); io.Fonts->Clear(); auto dir = U(windowsDir()) + "\\Fonts\\"; static const ImWchar range[] = { 0x20, 0x17F, 0x2010, 0x2026, 0 }; auto f = [&](const char* n, float s) { auto p = dir + n; ImFont* x = exists(W(p)) ? io.Fonts->AddFontFromFileTTF(p.c_str(), s * scale, nullptr, range) : nullptr; if (!x) { ImFontConfig c; c.SizePixels = std::floor(s * scale); x = io.Fonts->AddFontDefault(&c); } return x; }; fBody = f("segoeui.ttf", 17); fBold = f("seguisb.ttf", 20); fTitle = f("seguisb.ttf", 29); fSmall = f("segoeui.ttf", 15);
-}
-void style(float s) {
-    auto& t = ImGui::GetStyle(); t = ImGuiStyle(); ImGui::StyleColorsDark(); t.WindowRounding = 0; t.ChildRounding = 12; t.FrameRounding = 8; t.PopupRounding = 10; t.GrabRounding = 8; t.ScrollbarRounding = 8; t.WindowPadding = { 24, 20 }; t.FramePadding = { 14, 8 }; t.ItemSpacing = { 10, 10 }; t.CellPadding = { 8, 8 }; t.ScrollbarSize = 12; t.WindowBorderSize = 0; t.ChildBorderSize = 1; t.ScaleAllSizes(s); auto* c = t.Colors; auto set = [&](int i, ImU32 v) { c[i] = v4(v); };
-    set(ImGuiCol_WindowBg, kBg); set(ImGuiCol_ChildBg, rgb(0, 0)); set(ImGuiCol_PopupBg, kCard); set(ImGuiCol_Border, kLine); set(ImGuiCol_Text, kText); set(ImGuiCol_TextDisabled, kDim); set(ImGuiCol_Button, kCardHi); set(ImGuiCol_ButtonHovered, rgb(0x1D3A66)); set(ImGuiCol_ButtonActive, rgb(0x24477C)); set(ImGuiCol_FrameBg, kCardHi); set(ImGuiCol_FrameBgHovered, rgb(0x1D3A66)); set(ImGuiCol_FrameBgActive, rgb(0x24477C)); set(ImGuiCol_CheckMark, kBlueHi); set(ImGuiCol_Header, rgb(0x1A3560)); set(ImGuiCol_HeaderHovered, rgb(0x214273)); set(ImGuiCol_HeaderActive, rgb(0x285088)); set(ImGuiCol_TableHeaderBg, kCardHi); set(ImGuiCol_TableBorderLight, kLine); set(ImGuiCol_TableBorderStrong, kLine); set(ImGuiCol_TableRowBgAlt, rgb(0xFFFFFF, 5)); set(ImGuiCol_TitleBgActive, kCardHi); set(ImGuiCol_TitleBg, kCardHi); set(ImGuiCol_ScrollbarBg, rgb(0, 0)); set(ImGuiCol_ScrollbarGrab, rgb(0x234270)); set(ImGuiCol_ScrollbarGrabHovered, kBlue); set(ImGuiCol_ScrollbarGrabActive, kBlueHi); set(ImGuiCol_NavCursor, kBlueHi); set(ImGuiCol_SeparatorHovered, kBlue); set(ImGuiCol_TextSelectedBg, rgb(0x2F7BFF, 90)); set(ImGuiCol_ModalWindowDimBg, rgb(0x030812, 170));
 }
 void init(float scale, int page) { A = std::make_unique<App>(); addAllModules(A->engine);
     A->engine.ended = [](const Session& s) { if (!guard::uninstall(s.app.dir, 10)) A->engine.info("guard", "guard-left", "The guard could not be taken out of the game folder yet. It is switched off and is removed the next time the checker starts"); };
