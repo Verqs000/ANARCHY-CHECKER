@@ -3,7 +3,7 @@
 #pragma once
 #include "core/engine.h"
 namespace anarchy::quest {
-inline constexpr const char* kVersion = "1.0.0", *kGame = "com.AnotherAxiom.GorillaTag", *kApp = "gg.anarchy.quest";
+inline constexpr const char* kVersion = "1.1.0", *kGame = "com.AnotherAxiom.GorillaTag", *kApp = "gg.anarchy.quest";
 /// Who signs the real Gorilla Tag. Android refuses an update signed by anyone else, so game updates need no new checker.
 inline constexpr const char* kGameCert = "53FC84C076009020B9152F3C81ADD1EC1BE0A23E207FBCE48D124F7419F4EE98";
 
@@ -15,7 +15,7 @@ std::string fetchAdb();
 struct Headset { std::string serial, state, model; }; std::vector<Headset> headsets(Adb& a);
 
 enum class Grade { Ok, Note, Look, Strong, Proof }; const char* gradeName(Grade g);
-struct Item { std::string group, name, verdict, why; Grade grade = Grade::Note; i64 when = 0; bool block = false; std::string package = {}; };   // package: may be uninstalled to solve it
+struct Item { std::string group, name, verdict, why; Grade grade = Grade::Note; i64 when = 0; bool block = false; std::string package = {}, file = {}; };   // package: may be uninstalled, file: may be deleted
 struct AppInfo { std::string name, version, path, installer, initiator; i64 code = 0, first = 0, last = 0; bool system = false, debuggable = false; std::set<std::string> perms; bool store() const; };
 struct Setting { std::string name, value; bool allowed = true; };
 
@@ -34,8 +34,16 @@ i64 parseTime(const std::string& t, int zoneSeconds);
 /// Certificates (SHA-256) from an APK's signature block. `read(offset, count)` returns bytes of the file.
 std::vector<std::string> apkCerts(const std::function<std::string(u64, size_t)>& read, u64 size);
 std::vector<std::string> apkFiles(const std::function<std::string(u64, size_t)>& read, u64 size);
+/// What an APK says about itself, read from the file and not from what the headset was told.
+struct Apk { bool read = false, debuggable = false, vpn = false, accessibility = false; std::string package; i64 code = 0; std::set<std::string> perms, words; std::vector<std::string> files, certs; bool publicKey = false; };
+/// Reads the compiled AndroidManifest.xml.
+bool parseManifest(const std::string& xml, Apk& a);
+/// The words worth finding in an app's code, as a pattern for grep, and what each one means.
+std::string codePattern();
 /// How much an app from outside the store looks like a cheat, from what it can do and what it carries. Names of apps do not matter.
-double appRisk(const AppInfo& a, bool vpn, bool accessibility, const std::vector<std::string>& files, std::string& why);
+double appRisk(const AppInfo& a, bool vpn, bool accessibility, const std::vector<std::string>& files, std::string& why, const std::set<std::string>& words = {});
+/// The same for an APK file that lies on the headset.
+double fileRisk(const Apk& a, std::string& why);
 
 struct LogLine { int n = 0; i64 wall = 0, elapsed = 0, awake = 0; std::string kind, text; int level = 0; };
 struct LogCheck { bool intact = false; std::string problem; std::vector<LogLine> lines; double minutes = 0; bool locked = false, ended = false; };
@@ -51,13 +59,14 @@ public:
     Result check(bool history);                              // history: also what the headset remembers
     std::vector<std::string> fix();                          // puts settings outside the rules back; returns what was changed
     std::string uninstall(const std::string& package);      // refuses the game, store apps and system apps
+    std::string removeFile(const std::string& path);         // an app file in the shared storage, nothing else
     std::string installApp(const Bytes& apk);                // the headset part, byte for byte the one this program carries
     std::string begin(Match& m, const Bytes& apk, const std::string& join = "", const std::string& player = "", const std::function<std::string(const Match&)>& announce = {});   // "" when the match is protected
     Result collect(Match& m, const Bytes& apk);              // the match's record, plus a full check
     std::string sh(const std::string& cmd, int ms = 20000); std::string call(const std::string& method, const std::string& arg = "");
     bool appGenuine(const Bytes& apk);
 private:
-    Adb& adb; std::string serial; EventLog& log; int zone_ = 0; Reply on(std::vector<std::string> args, int ms = 20000); std::string bytes(const std::string& path, u64 size, u64 at, size_t n); void history(Result& r); void note(const std::string& kind, const std::string& text, Level l = Level::Info, Evidence e = {});
+    Adb& adb; std::string serial; EventLog& log; int zone_ = 0; Reply on(std::vector<std::string> args, int ms = 20000); std::string bytes(const std::string& path, u64 size, u64 at, size_t n); void history(Result& r); Apk open(const std::string& path); void looseFiles(Result& r); void accounts(Result& r, const std::set<std::string>& user); void note(const std::string& kind, const std::string& text, Level l = Level::Info, Evidence e = {});
 };
 Match loadMatch(); void saveMatch(const Match& m); void clearMatch();
 Bytes carriedApp();                                          // the APK inside this program

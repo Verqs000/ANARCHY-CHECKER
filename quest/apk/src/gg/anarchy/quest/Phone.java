@@ -29,6 +29,20 @@ final class Phone {
         try { if (Build.VERSION.SDK_INT >= 30) { InstallSourceInfo s = c.getPackageManager().getInstallSourceInfo(pkg); String i = s.getInstallingPackageName(), w = s.getInitiatingPackageName(); if (Rules.STORES.contains(i) && "com.android.shell".equals(w)) return "debug connection, claiming to be the store"; return i == null ? "" : i; } String i = c.getPackageManager().getInstallerPackageName(pkg); return i == null ? "" : i; } catch (Exception e) { return ""; }
     }
     static List<String> sideloaded(Context c) { List<String> r = new ArrayList<>(); for (PackageInfo p : c.getPackageManager().getInstalledPackages(0)) if (!system(p) && !p.packageName.equals(Rules.ME) && !Rules.STORES.contains(origin(c, p.packageName))) r.add(p.packageName); return r; }
+    static final class Seen { String pkg = "", why = ""; double risk; File file; }
+    private static Seen weigh(Context c, PackageInfo p, File f, boolean installed) {
+        Seen s = new Seen(); s.pkg = p.packageName; s.file = installed ? null : f; List<String> perms = new ArrayList<>(); if (p.requestedPermissions != null) perms.addAll(Arrays.asList(p.requestedPermissions)); if (p.services != null) for (ServiceInfo v : p.services) if (v.permission != null) perms.add(v.permission); StringBuilder w = new StringBuilder(); Apk a = Apk.open(f);
+        if (!installed && p.packageName.equals(Rules.GAME)) { List<String> k = certs(p); boolean real = k.size() == 1 && k.get(0).equals(Rules.GAME_CERT); s.risk = real ? .3 : .97; s.why = real ? "the real Gorilla Tag kept as a file, maybe an older version" : "a changed copy of Gorilla Tag, ready to install"; return s; }
+        boolean debug = p.applicationInfo != null && (p.applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0; s.risk = Apk.risk(p.packageName, perms, debug, installed && origin(c, p.packageName).startsWith("debug connection"), a, w); if (!a.read) w.append(w.length() > 0 ? "; " : "").append("its file could not be opened"); s.why = w.toString(); return s;
+    }
+    static final int DEEP = PackageManager.GET_PERMISSIONS | PackageManager.GET_SERVICES | PackageManager.GET_SIGNING_CERTIFICATES;
+    static Seen weigh(Context c, String pkg) { try { PackageInfo p = c.getPackageManager().getPackageInfo(pkg, DEEP); return weigh(c, p, new File(p.applicationInfo.sourceDir), true); } catch (Exception e) { return null; } }
+    /** App files in the shared storage, also renamed ones: they are recognised by how they begin. */
+    static List<Seen> files(Context c) {
+        List<Seen> r = new ArrayList<>(); if (Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) return r; ArrayDeque<File> d = new ArrayDeque<>(); d.add(android.os.Environment.getExternalStorageDirectory()); int seen = 0, opened = 0;
+        while (!d.isEmpty() && seen < 20000 && opened < 80) { File[] l = d.poll().listFiles(); if (l == null) continue; for (File f : l) { seen++; if (f.isDirectory()) { if (!f.getName().equals("obb")) d.add(f); continue; } if (f.length() < 8192) continue; try (FileInputStream i = new FileInputStream(f)) { if (i.read() != 'P' || i.read() != 'K') continue; } catch (IOException e) { continue; }
+                PackageInfo p = null; try { p = c.getPackageManager().getPackageArchiveInfo(f.getPath(), DEEP); } catch (RuntimeException e) { } if (p == null) continue; opened++; Seen s = weigh(c, p, f, false); if (!f.getName().toLowerCase(Locale.ROOT).endsWith(".apk")) { s.risk = 1 - (1 - s.risk) * .6; s.why += (s.why.isEmpty() ? "" : "; ") + "its file name hides that it is an app"; } r.add(s); } } return r;
+    }
     static String gameProblem(Context c) {
         try { PackageInfo p = c.getPackageManager().getPackageInfo(Rules.GAME, PackageManager.GET_SIGNING_CERTIFICATES); List<String> k = certs(p); if (k.isEmpty()) return "Gorilla Tag's signature could not be read"; for (String x : k) if (!x.equals(Rules.GAME_CERT)) return "Gorilla Tag is a changed copy: it is not signed by its makers"; if ((p.applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) return "Gorilla Tag is a debug copy"; return ""; } catch (PackageManager.NameNotFoundException e) { return "Gorilla Tag is not installed"; }
     }
@@ -60,7 +74,8 @@ final class Phone {
         JSONArray bad = new JSONArray(), look = new JSONArray(); String g = gameProblem(c); if (!g.isEmpty()) bad.put(g); else if (!Rules.STORES.contains(origin(c, Rules.GAME))) look.put("Gorilla Tag was not installed by the store");
         try { for (String s : Rules.badSettings(props())) bad.put("Setting outside the rules: " + s); } catch (IOException e) { look.put("Settings could not be read"); }
         for (String s : tampering()) bad.put(s);
-        for (String s : sideloaded(c)) if (!s.equals(Rules.GAME)) look.put("Not from the store: " + s); if (vpn(c)) look.put("A VPN is active"); InetAddress r = router(c); if (r != null && r.getHostAddress().startsWith("192.168.137.")) look.put("Connected through a PC hotspot");
-        return new JSONObject().put("bad", bad).put("look", look).put("time", System.currentTimeMillis());
+        JSONArray remove = new JSONArray(), fine = new JSONArray(); for (String n : sideloaded(c)) { if (n.equals(Rules.GAME)) continue; Seen s = weigh(c, n); if (s == null) continue; if (s.risk >= .3) { (s.risk >= .5 ? bad : look).put((s.risk >= .5 ? "Suspicious app " : "Unusual app ") + n + ": " + s.why); remove.put(n); } else fine.put(n); }
+        for (Seen s : files(c)) if (s.risk >= .3) (s.risk >= .5 ? bad : look).put("App file " + s.file.getPath() + ": " + s.why); if (fine.length() > 0) look.put("From outside the store, nothing suspicious inside: " + fine.join(", ").replace("\"", "")); if (vpn(c)) look.put("A VPN is active"); InetAddress r = router(c); if (r != null && r.getHostAddress().startsWith("192.168.137.")) look.put("Connected through a PC hotspot");
+        return new JSONObject().put("bad", bad).put("look", look).put("remove", remove).put("time", System.currentTimeMillis());
     }
 }
