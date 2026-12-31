@@ -4,6 +4,7 @@
 #include "modules.h"
 #include "../core/pe.h"
 #include "../core/inject.h"
+#include "../core/cheats.h"
 #include <algorithm>
 namespace anarchy {
 namespace {
@@ -11,8 +12,8 @@ struct FileCode { Bytes file; std::optional<Pe> pe; std::vector<Pe::Dir> skip; }
 struct Watched { bool decides = false; /* the game, or a program that decides what the game sees */ std::string label; bool game = false, jit = false; u32 pid = 0; Handle h; MemoryMap map; std::map<u64, std::wstring> paths; std::set<std::wstring> judged; std::set<u64> badRegions; std::map<u64, std::string> checkedImages; std::map<u64, std::pair<u64, double>> searched; size_t cursor = 0; double lastFull = 0; int images = 0, sections = 0; };
 struct CodeGuard : Module {
     CodeGuard() : Module("code-guard", "Code Verification", "Checks that everything running inside Gorilla Tag and SteamVR comes from Steam or a trusted publisher, and that no code byte was changed.", 2, true) {}
-    std::vector<Watched> w; double nextFind = 0; std::map<std::wstring, std::shared_ptr<FileCode>> files; double cacheBytes = 0; std::set<std::wstring> hooksNoted;
-    void attach(Engine&, Session& s) override { w.clear(); files.clear(); cacheBytes = 0; hooksNoted.clear(); nextFind = 0; Watched g; g.label = "Gorilla Tag"; g.game = g.jit = g.decides = true; g.pid = s.pid; HANDLE d = nullptr; DuplicateHandle(GetCurrentProcess(), s.game, GetCurrentProcess(), &d, 0, FALSE, DUPLICATE_SAME_ACCESS); g.h = Handle(d); w.push_back(std::move(g)); }
+    std::vector<Watched> w; double nextFind = 0; std::map<std::wstring, std::shared_ptr<FileCode>> files; double cacheBytes = 0; std::set<std::wstring> hooksNoted; std::set<u32> settingsRead;
+    void attach(Engine&, Session& s) override { w.clear(); files.clear(); cacheBytes = 0; hooksNoted.clear(); settingsRead.clear(); nextFind = 0; Watched g; g.label = "Gorilla Tag"; g.game = g.jit = g.decides = true; g.pid = s.pid; HANDLE d = nullptr; DuplicateHandle(GetCurrentProcess(), s.game, GetCurrentProcess(), &d, 0, FALSE, DUPLICATE_SAME_ACCESS); g.h = Handle(d); w.push_back(std::move(g)); }
     void find(Engine& e) {
         w.erase(std::remove_if(w.begin(), w.end(), [](Watched& x) { return !x.game && WaitForSingleObject(x.h, 0) == WAIT_OBJECT_0; }), w.end());
         static const std::map<std::wstring, std::pair<const char*, bool>> names{ {L"vrserver.exe", {"SteamVR server", false}}, {L"vrcompositor.exe", {"SteamVR compositor", true}}, {L"vrmonitor.exe", {"SteamVR monitor", true}}, {L"vrdashboard.exe", {"SteamVR dashboard", true}} };
@@ -34,11 +35,12 @@ struct CodeGuard : Module {
         if (!x.judged.insert(lower(i.path) + (i.path.empty() ? std::to_wstring(i.base) : L"")).second) return; const std::string where = " inside " + x.label;
         if (i.path.empty()) { e.report({ name, "nameless-image", fmt("image:%u:%llx", x.pid, (unsigned long long)i.base), "Code with no file behind it is loaded" + where, .75, false, { {"address", hexnum(i.base)} }, {}, {} }); return; }
         if (!exists(i.path)) { x.judged.erase(lower(i.path)); if (!x.badRegions.insert(i.base).second) e.report({ name, "deleted-library", "file:" + U(lower(i.path)), U(fileName(i.path)) + " was loaded" + where + " and its file was then deleted", .7, false, { {"path", U(i.path)} }, i.path, {} }); return; }
-        auto v = e.trust.evaluate(i.path); auto n = U(fileName(i.path)); Evidence ev{ {"path", U(i.path)}, {"trust", v.detail}, {"sha256", v.sha256}, {"in", x.label} }; auto sub = "file:" + U(lower(i.path));
+        auto v = e.trust.evaluate(i.path); auto n = U(fileName(i.path)); if (v.fakeSignature) e.report({ name, "fake-signature", "file:" + U(lower(i.path)), n + where + " has a fake signature: it is " + v.detail, .8, false, { {"path", U(i.path)}, {"sha256", v.sha256} }, i.path, {} }); Evidence ev{ {"path", U(i.path)}, {"trust", v.detail}, {"sha256", v.sha256}, {"in", x.label} }; auto sub = "file:" + U(lower(i.path));
         if (v.trusted()) return;
         if (v.kind == Trust::Modified) { e.report({ name, "modified-file", sub, n + " was changed: it is not the file Steam shipped", .95, true, ev, i.path, {} }); return; }
         if (v.kind == Trust::SignedOther) { e.report({ name, "third-party-library", sub, n + " by " + v.publisher + " is loaded" + where, .2, false, ev, i.path, {} }); return; }
         auto f = load(i.path); if (f->pe && f->pe->managed && x.game) return;          // .NET assemblies are judged by the managed guard
+        if (f->pe) if (auto k = knownCheat(f->file); !k.name.empty()) e.report({ name, "known-cheat", sub, n + where + " is the known cheat " + k.name, k.exact ? .9 : .8, false, ev, i.path, {} });
         e.report({ name, "unknown-library", sub, n + " is loaded" + where + ", but nobody trusted made it", x.decides ? .75 : .45, false, ev, i.path, {} });
         bool inWindows = istarts(i.path, windowsDir() + L"\\") && !isUserWritableLocation(i.path);   // the real one, or placed by an administrator: flag it, never close a match over one failed signature check
         if (!inWindows && exists(join(windowsDir() + L"\\System32", fileName(i.path)))) e.report({ name, "fake-windows-library", sub, n + " uses the name of a Windows library so the program loads it by mistake" + (x.decides ? "" : ". It is only in a SteamVR window, not in the game or the tracking, so the game stays open. Steam does not come with this file: ask what installed it"), x.decides ? .7 : .4, false, ev, i.path, {} });
@@ -66,7 +68,7 @@ struct CodeGuard : Module {
     }
     void change(Engine& e, Watched& x, const Image& i, u32 rva, const u8* now, const u8* was, size_t n) {
         u64 at = i.base + rva; u64 to = 0; for (int back = 0; back <= 2 && !to; back++) to = landing(x, at - back);   // the first byte of a jump can equal the original
-        const Image* ti = to ? x.map.image(to) : nullptr; auto lib = U(fileName(i.path)); std::string sub = fmt("code:%u:", x.pid) + lower(lib); Evidence ev{ {"library", U(i.path)}, {"offset", hexnum(rva)}, {"now", hex(now, std::min<size_t>(n, 16))}, {"original", hex(was, std::min<size_t>(n, 16))}, {"in", x.label} };
+        const Image* ti = to ? x.map.image(to) : nullptr; auto lib = U(fileName(i.path)); std::string sub = fmt("code:%u:", x.pid) + lower(lib); Evidence ev{ {"library", U(i.path)}, {"offset", hexnum(rva)}, {"now", hex(now, std::min<size_t>(n, 16))}, {"original", hex(was, std::min<size_t>(n, 16))}, {"in", x.label} }; { auto f = load(i.path); if (f->pe) { u32 best = 0; for (auto& [fn, a] : exports(f->file, *f->pe)) if (a <= rva && a >= best && rva - a < 0x400) { best = a; ev["function"] = fn; } } }
         if (to) ev["jumpsTo"] = ti ? U(ti->path) : hexnum(to); if (ti) { auto v = e.trust.evaluate(ti->path); if (v.trusted() || v.kind == Trust::SignedOther) { if (hooksNoted.insert(i.path + L">" + ti->path).second) e.info(name, "known-hook", U(fileName(ti->path)) + " (" + v.detail + ") adjusts " + lib + " in " + x.label, ev); return; }
             e.report({ name, "hooked-by-unknown", sub, "A function of " + lib + " in " + x.label + " was redirected into " + U(fileName(ti->path)), .85, false, ev, ti->path, {} }); return; }
         auto r = to ? x.map.region(to) : nullptr; if (r && r->exec()) { e.report({ name, "hooked-by-hidden-code", sub, "A function of " + lib + " in " + x.label + " was redirected into code that belongs to no file", .8, false, ev, {}, {} }); return; }
@@ -88,6 +90,7 @@ struct CodeGuard : Module {
     }
     void tick(Engine& e, Session& s) override {
         if (nowSeconds() > nextFind) { find(e); nextFind = nowSeconds() + 5; } int libs = 0, sec = 0; bool unread = false;
+        for (auto& x : w) if (settingsRead.insert(x.pid).second) for (auto& [k, val] : plantedSettings(x.h)) e.report({ name, "planted-setting", fmt("environment:%u", x.pid), x.label + " was started with a setting that loads other code or changes where SteamVR looks: " + U(k), x.decides ? .7 : .4, false, { {"setting", U(k)}, {"value", U(val).substr(0, 300)}, {"in", x.label} }, {}, {} });
         for (auto& x : w) { if (x.game) { s.refresh(); x.map = s.map; } else x.map = MemoryMap::capture(x.h, x.paths); if (x.map.images.empty()) { unread = true; continue; } for (auto& i : x.map.images) judgeImage(e, x, i); hiddenCode(e, x); wiped(e, x);
             // Code bytes: at most 25 ms per process per pass, continuing where the last pass stopped, so it never costs the game a frame.
             double until = nowSeconds() + .025; size_t n = x.map.images.size(); for (size_t k = 0; k < n && nowSeconds() < until; k++) { auto& i = x.map.images[x.cursor++ % n]; verifyCode(e, x, i); } libs += (int)n; sec += x.sections; }

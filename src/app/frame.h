@@ -2,16 +2,23 @@
 #pragma once
 #include "widgets.h"
 #include "net/client.h"
+#include "net/web.h"
 #include <shellapi.h>
 #include <shlobj.h>
 namespace anarchy::ui {
 struct Page { const char* name; void (*draw)(); };
 inline ImU32 colorOf(net::Grade g) { return g >= net::Grade::Strong ? kBad : g == net::Grade::Look ? kWarn : g == net::Grade::Ok ? kGood : kDim; }
+/// Asks GitHub once, after the start, whether there is a newer version. Nothing is installed without a click, and never during a match.
+struct Updater { std::mutex m; std::optional<net::Release> next; std::string note; std::atomic<bool> busy{ false }, stop{ false }, used{ false }; std::atomic<size_t> got{ 0 }; bool begun = false; std::thread work; ~Updater() { stop = true; if (work.joinable()) work.join(); }
+    template<class F> void run(F f) { if (busy) return; if (work.joinable()) work.join(); busy = true; work = std::thread([this, f] { try { f(); } catch (const std::exception&) { } busy = false; }); }
+    void look(const char* program, const char* have) { if (begun) return; begun = true; run([this, program, have] { net::removeOld(exePath()); auto r = net::findUpdate(program, have); std::lock_guard l(m); next = r; }); }
+    void draw(bool inUse) { used = inUse; std::optional<net::Release> r; std::string n; { std::lock_guard l(m); r = next; n = note; } if (!r) return; ImGui::SetCursorPosY(ImGui::GetWindowHeight() - px(n.empty() ? 104 : 164)); if (!n.empty()) wrap(kWarn, n, fSmall); ImGui::BeginDisabled(inUse || busy); if (button(busy ? fmt("Downloading %.1f MB###up", got / 1048576.0).c_str() : ("Update to " + r->version + "###up").c_str(), true, { ImGui::GetContentRegionAvail().x, px(38) })) { HWND w = (HWND)ImGui::GetMainViewport()->PlatformHandleRaw; run([this, r = *r, w] { got = 0; auto e = net::update(r, [this](size_t k) { got = k; return !stop && !used; }); if (e.empty()) PostMessageW(w, WM_QUIT, 0, 0); std::lock_guard l(m); note = e; }); } ImGui::EndDisabled(); if (inUse && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Available when nothing is running"); } };
+inline Updater& updater() { static Updater u; return u; }
 inline void window(const Page* p, int n, int& page, const char* sub, bool on, const std::string& state) {
     auto* vp = ImGui::GetMainViewport(); ImGui::SetNextWindowPos(vp->Pos); ImGui::SetNextWindowSize(vp->Size); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 0, 0 }); ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 0, 0 }); ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings); ImGui::PopStyleVar(2);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, v4(kSide)); ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { px(14), px(18) }); ImGui::BeginChild("side", { px(216), 0 }, ImGuiChildFlags_AlwaysUseWindowPadding); auto c = ImGui::GetCursorScreenPos(); logo({ c.x + px(20), c.y + px(20) }, px(17), kBlue); ImGui::SetCursorPos({ px(62), px(18) }); ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 0, 0 }); ImGui::BeginGroup(); text(fBold, kText, "Anarchy"); text(fSmall, kDim, sub); ImGui::EndGroup(); ImGui::PopStyleVar(); ImGui::Dummy({ 0, px(14) });
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, { 0, .5f }); for (int i = 0; i < n; i++) { bool sel = i == page; ImGui::PushStyleColor(ImGuiCol_Button, sel ? v4(rgb(0x173463)) : ImVec4(0, 0, 0, 0)); ImGui::PushStyleColor(ImGuiCol_Text, v4(sel ? kText : kDim)); auto q = ImGui::GetCursorScreenPos(); if (ImGui::Button(p[i].name, { ImGui::GetContentRegionAvail().x, px(38) })) page = i; if (sel) ImGui::GetWindowDrawList()->AddRectFilled({ q.x, q.y + px(9) }, { q.x + px(3), q.y + px(29) }, kBlueHi, px(2)); ImGui::PopStyleColor(2); } ImGui::PopStyleVar();
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - px(44)); dot(on ? kGood : kDim); text(fSmall, kDim, state.c_str()); ImGui::EndChild(); ImGui::PopStyleVar(2); ImGui::PopStyleColor(); ImGui::SameLine(0, 0);
+    updater().draw(on); ImGui::SetCursorPosY(ImGui::GetWindowHeight() - px(44)); dot(on ? kGood : kDim); text(fSmall, kDim, state.c_str()); ImGui::EndChild(); ImGui::PopStyleVar(2); ImGui::PopStyleColor(); ImGui::SameLine(0, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { px(26), px(20) }); ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0); ImGui::BeginChild(fmt("page%d", page).c_str(), { 0, 0 }, ImGuiChildFlags_AlwaysUseWindowPadding); ImGui::PopStyleVar(2); p[page].draw(); ImGui::EndChild(); ImGui::End();
 }
 /// One finding. Returns true when its button was pressed.

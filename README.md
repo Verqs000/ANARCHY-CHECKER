@@ -8,7 +8,7 @@ guard that runs inside the game.
 | Checker | `src/` | Checks the PC, starts the game, locks it, verifies code in memory, watches SteamVR, writes the sealed log |
 | In-game guard | `plugin/Anarchy.Guard` | Holds game values, undoes play space abuse and pull mods, drops impossible tags |
 | Referee | `src/net`, `src/app/host.cpp` | `AnarchyHost.exe`: players log in, the referee sees each player's findings live |
-| Forensics | `src/forensics` | 21 sources in Windows, joined into findings with a grade |
+| Forensics | `src/forensics` | 27 sources in Windows, joined into findings with a grade |
 | Rules | `src/core/policy.h`, `src/core/vrsettings.cpp`, `plugin/Anarchy.Guard/Logic.cs` | The policy. Compiled in, no settings file |
 
 
@@ -24,6 +24,20 @@ There is no paid server. The referee's PC takes the connections itself and asks 
 refuses, forward that TCP port by hand. Each player has a permanent ID: a key made on their PC, so nobody can log in as somebody else. A new
 Windows account or PC gives a new ID; the host then points out a name or Steam account it knows under another ID. The Steam account is read from
 the player's PC, not confirmed by Steam.
+
+**Unknown SteamVR drivers** (a driver decides where the hands are) are flagged. The official ALVR releases are recognised by exact content. For any
+other, the referee can press *Allow* under *Before the match*; it counts for that exact file and only while the player is logged in to that referee.
+
+**Discord:** paste a channel's webhook address in the host to get a message when players log in, start, finish, go silent or have a strong finding.
+File paths are never sent.
+
+## Fake signatures
+Anyone can make a certificate called "Valve Corp." and tell their own PC to believe it. The checker therefore looks at who vouches for a signature in
+the end: it has to be on Microsoft's own signed list of public certificate makers, not only on this PC. Added certificates are listed in the deep scan.
+
+## Updates
+The programs ask GitHub once per start whether there is a newer release and then show an *Update* button. Nothing is installed without a click, and
+never during a match. The download is compared with the SHA-256 GitHub gives for it before it replaces the old program.
 
 ## Injectors and USB
 Injectors are caught by what they leave in the game, not by name, whether the cheat is written in C++, C# or anything else: an unknown library, a library

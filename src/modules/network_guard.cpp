@@ -2,6 +2,7 @@
 #include <ws2tcpip.h>
 #include "modules.h"
 #include "../core/lag.h"
+#include "../core/cheats.h"
 #include "../core/live.h"
 #include "../core/scripts.h"
 #include <iphlpapi.h>
@@ -17,8 +18,8 @@ std::vector<std::string> gameFirewallBlocks(const std::wstring& exe, bool active
 namespace {
 struct NetworkGuard : Module {
     NetworkGuard() : Module("network-guard", "Connection and Lag Switches", "Notices when the network is switched off and on, blocked in the firewall or held back during a match, and ends scripts that do it.", .25) {}
-    LagMeter lag; std::map<std::string, std::string> rules; double nextRules = 0, nextScripts = 0, nextTools = 0, nextIf = 0; NET_LUID card{}; bool have = false, up = true, admin = true; int switchedOff = 0, unplugged = 0, blocked = 0; std::set<std::wstring> said; std::wstring exe; bool first = true;
-    void attach(Engine&, Session& s) override { lag = {}; exe = s.exe; rules = readRules(); have = false; up = admin = true; switchedOff = unplugged = blocked = 0; said.clear(); first = true; nextRules = nextScripts = nextTools = nextIf = 0; live().lagStalls = live().netOff = 0; findCard(); }
+    LagMeter lag; std::map<std::string, std::string> rules; double nextRules = 0, nextScripts = 0, nextTools = 0, nextIf = 0; NET_LUID card{}; bool have = false, up = true, admin = true; int switchedOff = 0, unplugged = 0, blocked = 0; std::set<std::wstring> said; std::set<std::pair<u32, int>> pages; double nextPages = 0; std::wstring exe; bool first = true;
+    void attach(Engine& e, Session& s) override { lag = {}; exe = s.exe; rules = readRules(); have = false; up = admin = true; switchedOff = unplugged = blocked = 0; said.clear(); pages.clear(); nextPages = 0; first = true; for (auto& h : redirectedServers()) e.report({ name, "servers-redirected", "network:hosts", "The hosts file of Windows sends a game server somewhere else: " + h, .4, false, { { "entry", h } }, {}, {} }); nextRules = nextScripts = nextTools = nextIf = 0; live().lagStalls = live().netOff = 0; findCard(); }
     void findCard() { MIB_IPFORWARDROW r{}; sockaddr_in a{}; inet_pton(AF_INET, "8.8.8.8", &a.sin_addr); if (GetBestRoute(a.sin_addr.s_addr, 0, &r)) return; if (!ConvertInterfaceIndexToLuid(r.dwForwardIfIndex, &card)) have = true; }
     void connection(Engine& e) {
         if (!have) { findCard(); if (!have) return; } MIB_IF_ROW2 r{}; r.InterfaceLuid = card; if (GetIfEntry2(&r)) return; bool a = r.AdminStatus != NET_IF_ADMIN_STATUS_DOWN, u = r.OperStatus == IfOperStatusUp; Evidence ev{ { "network card", U(r.Alias) } };
@@ -37,7 +38,7 @@ struct NetworkGuard : Module {
     void tools(Engine& e) { for (auto& p : processes(false)) { if (p.pid <= 4) continue; Handle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, p.pid)); if (!h) continue; HMODULE m[512]; DWORD n = 0; static auto list = (BOOL(WINAPI*)(HANDLE, HMODULE*, DWORD, LPDWORD, DWORD))(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32EnumProcessModulesEx"); static auto base = (DWORD(WINAPI*)(HANDLE, HMODULE, LPWSTR, DWORD))(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32GetModuleBaseNameW"); if (!list || !base || !list(h, m, sizeof m, &n, 3)) continue; for (DWORD i = 0; i < std::min<DWORD>(n / sizeof(HMODULE), 512); i++) { wchar_t b[MAX_PATH]; if (!base(h, m[i], b, MAX_PATH) || !istarts(b, L"WinDivert")) continue; auto path = processPath(p.pid); if (said.insert(L"divert:" + lower(path)).second) e.report({ name, "packet-catcher", "network:" + U(lower(path)), U(p.name) + " can catch, delay and drop network packets. Lag switches do that, and so do some VPN and anti-censorship tools", .5, false, { { "path", U(path) }, { "library", U(b) } }, {}, {} }); break; } } }
     void tick(Engine& e, Session&) override {
         double t = nowSeconds(); MIB_UDPSTATS u{}; if (!GetUdpStatistics(&u)) if (double g = lag.add(t, u.dwInDatagrams, u.dwOutDatagrams); g > 0) { live().lagStalls = lag.stalls; e.info(name, "connection-stall", fmt("Nothing arrived for %.1f seconds while the PC kept sending", g)); if (lag.when.size() == 5) e.report({ name, "repeated-stalls", "game:network", "The connection stopped five times within five minutes while the PC kept sending. Bad internet does that, and so does a lag switch", .45, false, { { "stalls", std::to_string(lag.stalls) }, { "longest", fmt("%.1f s", lag.longest) } }, {}, {} }); }
-        connection(e); if (t > nextRules) { nextRules = t + 1; firewall(e); } if (t > nextScripts) { nextScripts = t + 2; scripts(e); } if (t > nextTools) { nextTools = t + 45; tools(e); }
+        connection(e); if (t > nextRules) { nextRules = t + 1; firewall(e); } if (t > nextScripts) { nextScripts = t + 2; scripts(e); } if (t > nextTools) { nextTools = t + 45; tools(e); } if (t > nextPages) { nextPages = t + 5; for (auto& c : controlPages([&](const std::wstring& p) { return e.trust.evaluate(p).trusted(); }, 1, pages)) e.report({ name, "cheat-control-page", fmt("process:%u", c.pid), U(fileName(c.path)) + fmt(" runs a control page for a cheat on port %d (%s)", c.port, c.found.c_str()), .85, false, { { "path", U(c.path) }, { "port", std::to_string(c.port) }, { "words", c.found } }, {}, {} }); }
         e.detail(*this, fmt("%d short stops · network switched off %d times", lag.stalls, switchedOff + unplugged) + (blocked ? fmt(" · %d firewall blocks", blocked) : ""));
     }
 };

@@ -1,6 +1,7 @@
 #include "trust.h"
 #include "steam.h"
 #include "policy.h"
+#include "roots.h"
 #include <wintrust.h>
 #include <softpub.h>
 #include <mscat.h>
@@ -18,14 +19,18 @@ static std::string publisherOf(const std::wstring& file) {
             if (auto c = CertFindCertificateInStore(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT, &ci, nullptr)) { wchar_t name[256]; if (CertGetNameStringW(c, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name, 256) > 1) out = U(name); CertFreeCertificateContext(c); } } }
     if (msg) CryptMsgClose(msg); if (store) CertCloseStore(store, 0); return out;
 }
-static bool wvt(DWORD choice, void* info) {
+static bool wvt(DWORD choice, void* info, std::string& root) {
     WINTRUST_DATA d{}; d.cbStruct = sizeof d; d.dwUIChoice = WTD_UI_NONE; d.fdwRevocationChecks = WTD_REVOKE_NONE; d.dwUnionChoice = choice; d.pFile = (WINTRUST_FILE_INFO*)info;
     d.dwStateAction = WTD_STATEACTION_VERIFY; d.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE; GUID a = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    LONG r = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &a, &d); d.dwStateAction = WTD_STATEACTION_CLOSE; WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &a, &d); return r == 0;
+    LONG r = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &a, &d); root.clear();
+    if (!r) if (auto p = WTHelperProvDataFromStateData(d.hWVTStateData)) if (auto s = WTHelperGetProvSignerFromChain(p, 0, FALSE, 0); s && s->csCertChain) if (auto c = WTHelperGetProvCertFromChain(s, s->csCertChain - 1); c && c->pCert) { Hasher h(L"SHA1"); h.add(c->pCert->pbCertEncoded, c->pCert->cbCertEncoded); root = h.done(); }
+    d.dwStateAction = WTD_STATEACTION_CLOSE; WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &a, &d); return r == 0;
 }
+static Signature signedBy(const std::wstring& file, const std::string& root) { Signature s{ true, publisherOf(file), root }; if (!root.empty()) { auto k = rootKind(root); s.homemade = k == RootKind::Added; s.unlisted = k == RootKind::Unlisted; } return s; }
 Signature verifySignature(const std::wstring& path) {
+    std::string root;
     WINTRUST_FILE_INFO fi{}; fi.cbStruct = sizeof fi; fi.pcwszFilePath = path.c_str();
-    if (wvt(WTD_CHOICE_FILE, &fi)) return { true, publisherOf(path) };
+    if (wvt(WTD_CHOICE_FILE, &fi, root)) return signedBy(path, root);
     // Windows' own files are usually signed through a catalog instead.
     using Acquire2 = BOOL(WINAPI*)(HCATADMIN*, const GUID*, PCWSTR, void*, DWORD); using Calc2 = BOOL(WINAPI*)(HCATADMIN, HANDLE, DWORD*, BYTE*, DWORD);
     static HMODULE wt = LoadLibraryExW(L"wintrust.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -37,7 +42,7 @@ Signature verifySignature(const std::wstring& path) {
         if (f && calc(ad, f, &n, h, 0)) if (HCATINFO c = CryptCATAdminEnumCatalogFromHash(ad, h, n, 0, nullptr)) {
             CATALOG_INFO ci{}; ci.cbStruct = sizeof ci;
             if (CryptCATCatalogInfoFromContext(c, &ci, 0)) { auto tag = W(hex(h, n)); WINTRUST_CATALOG_INFO wi{}; wi.cbStruct = sizeof wi; wi.pcwszCatalogFilePath = ci.wszCatalogFile; wi.pcwszMemberTag = tag.c_str(); wi.pcwszMemberFilePath = path.c_str(); wi.hMemberFile = f;
-                if (wvt(WTD_CHOICE_CATALOG, &wi)) out = { true, publisherOf(ci.wszCatalogFile) }; }
+                if (wvt(WTD_CHOICE_CATALOG, &wi, root)) out = signedBy(ci.wszCatalogFile, root); }
             CryptCATAdminReleaseCatalogContext(ad, c, 0);
         }
         CryptCATAdminReleaseContext(ad, 0); if (out.valid) return out;
@@ -68,8 +73,10 @@ static const std::set<std::string>& publishers() {
         "Microsoft Windows Software Compatibility Publisher", "Valve", "Valve Corp.", "Valve Corporation", "Unity Technologies SF", "Unity Technologies ApS", "Unity Technologies Inc.", "NVIDIA Corporation", "Advanced Micro Devices, Inc.", "Advanced Micro Devices", "Advanced Micro Devices Inc.",
         "Intel Corporation", "Intel(R) Corporation", "Oculus VR, LLC", "Facebook Technologies, LLC", "Meta Platforms Technologies, LLC", "Meta Platforms, Inc.", "HTC Corporation", "HTC Corp.", "Virtual Desktop, Inc.", "Pimax Technology (Shanghai) Co., Ltd.", "Varjo Technologies Oy", "Bigscreen, Inc.", "Discord Inc." }) r.insert(plainName(p)); return r; }(); return s;
 }
+bool trustedPublisher(const std::string& n) { return publishers().count(plainName(n)) > 0; }
 void TrustService::setReference(std::map<std::wstring, std::string> f) { std::lock_guard l(m_); ref_ = std::move(f); cache_.clear(); }
 void TrustService::approve(const std::string& sha, const std::string& label) { std::lock_guard l(m_); approved_[sha] = label; cache_.clear(); }
+void TrustService::revoke(const std::string& sha) { std::lock_guard l(m_); if (approved_.erase(sha)) cache_.clear(); }
 bool TrustService::isReference(const std::wstring& p) const { std::lock_guard l(m_); return ref_.count(lower(p)); }
 Verdict TrustService::evaluate(const std::wstring& path) {
     // Keyed by size, write time AND change time: the change time cannot be set back with the ordinary "timestomp" calls.
@@ -82,7 +89,8 @@ Verdict TrustService::evaluate(const std::wstring& path) {
     std::string label; { std::lock_guard l(m_); if (auto a = approved_.find(h.sha256); a != approved_.end()) label = a->second; }
     if (ref) { v.kind = !want.empty() && want == h.sha256 ? Trust::Steam : Trust::Modified; v.detail = v.kind == Trust::Steam ? "identical to the file Steam shipped" : "different from the file Steam shipped"; }
     else if (!label.empty()) { v.kind = Trust::Approved; v.detail = label; }
-    else if (auto s = verifySignature(path); s.valid) { v.publisher = s.publisher; v.kind = publishers().count(plainName(s.publisher)) ? Trust::Publisher : Trust::SignedOther; v.detail = "signed by " + (s.publisher.empty() ? std::string("an unnamed publisher") : s.publisher); }
+    else if (auto s = verifySignature(path); s.valid && !s.homemade) { v.publisher = s.publisher; v.kind = !s.unlisted && trustedPublisher(s.publisher) ? Trust::Publisher : Trust::SignedOther; v.detail = "signed by " + (s.publisher.empty() ? std::string("an unnamed publisher") : s.publisher); }
+    else if (s.homemade && !isWindowsFile(path)) { v.kind = Trust::Unsigned; v.fakeSignature = trustedPublisher(s.publisher); v.detail = "signed as \"" + s.publisher + "\" with a certificate that only this PC was told to believe" + (v.fakeSignature ? ", so the signature is fake" : ""); }
     else if (isWindowsFile(path)) { v.kind = Trust::System; v.publisher = "Microsoft Windows"; v.detail = "Windows file owned by TrustedInstaller"; }
     else { v.kind = Trust::Unsigned; v.detail = "no valid signature"; }
     if (v.kind == Trust::Unsigned || v.kind == Trust::SignedOther) {      // much of what Steam installs is not signed; Steam's own list says whether it is the real file

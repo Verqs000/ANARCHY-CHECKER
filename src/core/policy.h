@@ -4,7 +4,7 @@
 #include <string_view>
 namespace anarchy::policy {
 inline constexpr const char* kName = "Anarchy Checker v3";
-inline constexpr const char* kVersion = "3.2.3";
+inline constexpr const char* kVersion = "3.3.0";
 inline constexpr int  kRevision = 3;
 inline constexpr unsigned kGameAppId = 1533390, kSteamVrAppId = 250820;
 inline constexpr const wchar_t* kGameExe = L"Gorilla Tag.exe";

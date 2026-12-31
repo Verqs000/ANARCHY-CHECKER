@@ -1,10 +1,11 @@
 #include "analyze.h"
 #include "pe.h"
+#include "cheats.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
 namespace anarchy {
-std::string FileRisk::summary() const { auto l = [](const std::vector<std::string>& v) { std::string s; for (auto& x : v) s += (s.empty() ? "" : ", ") + x; return s; }; std::string s; if (!can.empty()) s = "can " + l(can); if (!aimedAt.empty()) s += (s.empty() ? "" : "; ") + ("mentions " + l(aimedAt)); if (packed) s += (s.empty() ? "" : "; ") + std::string("its code is packed or encrypted"); if (!builtWith.empty()) s += "; " + builtWith + " brings these abilities along"; return s; }
+std::string FileRisk::summary() const { auto l = [](const std::vector<std::string>& v) { std::string s; for (auto& x : v) s += (s.empty() ? "" : ", ") + x; return s; }; std::string s; if (!can.empty()) s = "can " + l(can); if (!aimedAt.empty()) s += (s.empty() ? "" : "; ") + ("mentions " + l(aimedAt)); if (packed) s += (s.empty() ? "" : "; ") + std::string("its code is packed or encrypted"); if (!known.empty()) s = "is the known cheat " + known + (s.empty() ? "" : "; it " + s); if (!builtWith.empty()) s += "; " + builtWith + " brings these abilities along"; return s; }
 static double entropy(const u8* p, size_t n) { if (!n) return 0; size_t c[256]{}; for (size_t i = 0; i < n; i++) c[p[i]]++; double e = 0; for (auto x : c) if (x) { double q = (double)x / n; e -= q * log2(q); } return e; }
 FileRisk analyzeBytes(const Bytes& f) {
     FileRisk r; auto pe = Pe::parse(f.data(), f.size()); if (!pe) return r; r.parsed = true; r.managed = pe->managed;
@@ -29,6 +30,7 @@ FileRisk analyzeBytes(const Bytes& f) {
     bool aimed = !r.aimedAt.empty(); if (r.injects) r.weight = .45; if (vuln) r.weight = std::max(r.weight, .6); if (r.loadsDrivers) r.weight = std::max(r.weight, .3); if (r.injects && aimed) r.weight = .85; else if (vuln && aimed) r.weight = .9; else if (aimed) r.weight = std::max(r.weight, .35); if (r.packed) r.weight = std::min(.95, r.weight + .1);
     // Chromium's crash reporter and Go's Windows library contain these functions in every program that uses them.
     if (r.weight >= .25 && !aimed && !vuln && !r.packed && !r.driver && f.size() > 400000) { if (has("crashpad")) r.builtWith = "the Chromium crash reporter"; else if (has("go build id") || has("go.buildinfo")) r.builtWith = "the Go language"; else if (has("mozglue.dll")) r.builtWith = "the Firefox engine"; if (!r.builtWith.empty()) r.weight = .2; }
+    if (auto k = knownCheat(f); !k.name.empty()) { r.known = k.name + (k.exact ? "" : " (the same build marks, changed content)"); r.weight = .95; }
     return r;
 }
 FileRisk analyzeFile(const std::wstring& p) { static std::mutex m; static std::map<std::wstring, FileRisk> cache; WIN32_FILE_ATTRIBUTE_DATA d{}; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return {}; auto k = lower(p) + std::to_wstring(ft64(d.ftLastWriteTime)) + L"|" + std::to_wstring(d.nFileSizeLow); { std::lock_guard l(m); if (auto i = cache.find(k); i != cache.end()) return i->second; }

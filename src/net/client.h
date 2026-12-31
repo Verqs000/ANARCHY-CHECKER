@@ -6,7 +6,7 @@ struct SteamUser { std::string id, name; }; SteamUser steamUser();              
 class Link {
 public:
     Link(std::string app, std::string version) : app_(std::move(app)), version_(std::move(version)) {} ~Link() { logout(); }
-    struct State { bool on = false, answering = false; std::string entry, note, id, match; bool in() const { return on && entry == "in"; } };
+    struct State { bool on = false, answering = false; std::string entry, note, id, match; std::set<std::string> drivers;   /* SteamVR drivers this referee allows */ bool in() const { return on && entry == "in"; } };
     std::string login(const std::string& code, const std::string& name); void logout(); State state() const; std::string code() const;
     void push(const std::vector<Item>& v); void set(const std::string& key, nlohmann::json v);                     // sent with the next message, and again after a new login
     /// Tells the referee which match belongs to this player. `own`: this program writes the record (otherwise the headset does).

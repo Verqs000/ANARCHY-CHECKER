@@ -17,8 +17,13 @@
 - The referee's PC must be reachable from the internet. Behind a provider that shares one address between customers, players outside the referee's own network cannot connect without a VPN such as Tailscale.
 - The exe is not code-signed. SmartScreen or an antivirus may warn about it until it is.
 
-## Not included yet
-Discord messages and a self-updater.
+- The short list of known cheats is made of exact file marks. A new or rebuilt cheat is not on it; the general checks have to find that one.
+- Updates are only as safe as the GitHub account that publishes them: the check stops a damaged download, not a stolen account.
+- An allowed SteamVR driver is trusted completely. The referee should compare its SHA-256 with the official download first.
+- A certificate maker is checked against Microsoft's list. A real certificate that was stolen or bought by a cheat maker still shows as signed; such programs are flagged only by what they do.
+
+## Not included
+A kernel driver (see above), and scanning code that is injected into SteamVR or the game: both can make the game crash or the PC less safe.
 
 ## Checked against real play
 

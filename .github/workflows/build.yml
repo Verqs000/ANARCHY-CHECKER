@@ -22,6 +22,15 @@ jobs:
           Invoke-WebRequest https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/BepInEx_win_x64_5.4.23.2.zip -OutFile old.zip
           Expand-Archive old.zip old
           Copy-Item old/winhttp.dll build/old-winhttp.dll
+      - name: Sign a program with a home-made "Valve Corp." certificate, as a cheat would
+        run: |
+          $ca = New-SelfSignedCertificate -Subject "CN=Home-made root" -KeyUsage CertSign -TextExtension "2.5.29.19={critical}{text}CA=1" -CertStoreLocation Cert:\LocalMachine\My
+          $c = New-SelfSignedCertificate -Subject "CN=Valve Corp." -Type CodeSigningCert -Signer $ca -CertStoreLocation Cert:\LocalMachine\My
+          Export-Certificate -Cert $ca -FilePath root.cer | Out-Null
+          Import-Certificate -FilePath root.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Copy-Item build/testgame.exe fake.exe
+          (Set-AuthenticodeSignature fake.exe -Certificate $c).Status
+          "FAKE_SIGNED=$((Resolve-Path fake.exe).Path)" >> $env:GITHUB_ENV
       - name: Tests on real Windows
         run: build/tests.exe
       - name: The released host program starts

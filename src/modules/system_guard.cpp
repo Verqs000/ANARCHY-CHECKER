@@ -1,6 +1,7 @@
 #include "modules.h"
 #include "../core/kernel.h"
 #include "../core/pe.h"
+#include "../core/cheats.h"
 #include <algorithm>
 #include <dwmapi.h>
 namespace anarchy {
@@ -15,8 +16,9 @@ struct SystemGuard : Module {
         if (sys.count(lower(p.name))) { if (!istarts(p.path, windowsDir() + L"\\")) { e.report({ name, "fake-system-program", sub, n + " pretends to be part of Windows but runs from another folder", .85, false, ev, p.path, {} }); return; }
             if (ieq(p.name, L"svchost.exe")) { auto i = names.find(p.parent); if (i != names.end() && !ieq(i->second, L"services.exe") && !ieq(i->second, L"MsMpEng.exe") && !ieq(i->second, L"svchost.exe")) { ev["parent"] = U(i->second); e.report({ name, "disguised-process", fmt("process:%u", p.pid), "A Windows service host was started by " + U(i->second) + ", not by Windows", .6, false, ev, {}, {} }); } } }
         if (v.kind == Trust::System || v.kind == Trust::Publisher) { hollow(e, p, ev); if (v.kind == Trust::System || !v.publisher.empty()) return; } if (v.trusted()) return;
-        auto r = analyzeFile(p.path); if (!r.parsed) return; ev["analysis"] = r.summary(); bool sgn = v.kind == Trust::SignedOther; double w = r.weight * (sgn ? .4 : 1); if (!sgn && isUserWritableLocation(p.path) && w >= .3) w = std::min(.9, w + .1); if (w < .3) return; risky++;
-        e.report({ name, r.aimedAt.empty() ? "injection-tool" : "tool-aimed-at-game", sub, n + " is running and " + r.summary(), w, false, ev, p.path, {} });
+        if (v.fakeSignature) e.report({ name, "fake-signature", sub, n + " is running with a fake signature: it is " + v.detail, .8, false, ev, p.path, {} });
+        auto r = analyzeFile(p.path); if (!r.parsed) return; ev["analysis"] = r.summary(); bool sgn = v.kind == Trust::SignedOther; double w = r.weight * (sgn ? .4 : 1); if (!sgn && isUserWritableLocation(p.path) && w >= .3) w = std::min(.9, w + .1); if (!r.known.empty()) w = r.weight; if (w < .3) return; risky++;
+        e.report({ name, r.aimedAt.empty() ? "injection-tool" : "tool-aimed-at-game", sub, n + " is running and " + (r.known.empty() ? "" : "it ") + r.summary(), w, false, ev, p.path, {} });
     }
     // "Hollowing": a real Windows program is started and its contents replaced. The header in memory then differs from the file.
     void hollow(Engine& e, const ProcInfo& p, Evidence& ev) {

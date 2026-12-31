@@ -15,7 +15,7 @@ std::vector<UsbDevice> usbDevices(bool present) {
     std::vector<UsbDevice> v; for (auto& [k, d] : r) v.push_back(d); return v;
 }
 std::string usbSuspicion(const UsbDevice& d, double& w) {
-    static const std::map<std::string, const char*> boards{ { "2341", "Arduino" }, { "2a03", "Arduino" }, { "2e8a", "Raspberry Pi Pico" }, { "16c0", "Teensy or Digispark" }, { "16d0", "Digispark" }, { "1b4f", "SparkFun" }, { "239a", "Adafruit" } }; w = 0; if (d.vendor == "0403" && (d.product == "601f" || d.product == "601e")) { w = .4; return "has the fast USB chip that DMA cheat boards use to talk to a PC"; } auto b = boards.find(d.vendor); if (b == boards.end()) return "";
+    static const std::map<std::string, const char*> boards{ { "2341", "Arduino" }, { "2a03", "Arduino" }, { "2e8a", "Raspberry Pi Pico" }, { "16c0", "Teensy or Digispark" }, { "16d0", "Digispark" }, { "1b4f", "SparkFun" }, { "239a", "Adafruit" } }; w = 0; if (d.vendor == "0403" && (d.product == "601f" || d.product == "601e")) { w = .4; return "has the fast USB chip that DMA cheat boards use to talk to a PC"; } if (d.vendor == "04b4" && (d.product == "00f3" || d.product == "00f1")) { w = .4; return "has a fast programmable USB chip (Cypress FX3) that some DMA cheat boards use to talk to a PC"; } auto b = boards.find(d.vendor); if (b == boards.end()) return "";
     w = d.keyboard ? .45 : .15; return std::string("is a programmable board (") + b->second + ")" + (d.keyboard ? " that acts as a keyboard, so it can type and start programs by itself" : "");
 }
 DriveKind usbDrive(const std::wstring& p) {

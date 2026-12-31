@@ -23,7 +23,7 @@ Bytes sign(const Identity& i, const std::string& text); bool signedBy(const Byte
 enum class Entry { Waiting, In, Refused };
 struct Row { int state = 0; std::string title, detail; };                                      // a check before the match: 0 fine, 1 look, 2 stops the match
 struct Player {
-    std::string id, name, app, steam, steamName, version, model, game, hash, status; Bytes key; Entry entry = Entry::Waiting; i64 joined = 0, seen = 0; int n = 0; std::vector<Item> found; std::vector<Row> checks; std::map<std::string, i64> counts; std::string scan, ask;
+    std::string id, name, app, steam, steamName, version, model, game, hash, status; Bytes key; Entry entry = Entry::Waiting; i64 joined = 0, seen = 0; int n = 0; std::vector<Item> found; std::vector<Row> checks; std::map<std::string, i64> counts; std::string scan, ask; std::vector<std::pair<std::string, std::string>> drivers;   /* unknown SteamVR drivers: name, SHA-256 */
     std::string code, log, prev; Bytes matchKey; int lines = 0, wifiOff = 0, stalls = 0; bool broken = false, locked = false, ended = false, inGame = false; i64 started = 0, live = 0; int before = 0, beforeStrong = 0; bool strongSaid = false;
     Grade worst() const { Grade g = Grade::Ok; for (auto& i : found) g = std::max(g, i.grade); return g; } int count(Grade g) const { int k = 0; for (auto& i : found) k += i.grade == g; return k; }
 };
@@ -34,10 +34,11 @@ class Table {
 public:
     std::string answer(const std::string& json, i64 now); std::vector<Player> players() const; std::map<std::string, Known> known() const;
     void open(const Bytes& roomKey, std::wstring knownFile = {}); void let(const std::string& id, bool in); void ban(const std::string& id, bool on); void ask(const std::string& id, const std::string& what); void remove(const std::string& id); void clear();
+    void allowDriver(const std::string& sha256, bool on); std::set<std::string> allowedDrivers() const;    // for every player at this table: the same file is the same driver
     std::atomic<bool> askFirst{ true };                                                             // new players wait until the referee lets them in
     static std::string state(const Player& p, i64 now); static Grade stateGrade(const Player& p, i64 now);
 private:
-    mutable std::mutex m_; std::map<std::string, Player> p_; std::map<std::string, Known> k_; std::string room_; std::wstring file_;
+    mutable std::mutex m_; std::map<std::string, Player> p_; std::map<std::string, Known> k_; std::string room_; std::wstring file_; std::set<std::string> drivers_; std::string back(const Player& p, const std::string& ask = "") const; void saveDrivers();
     void put(Player& p, Item i); void line(Player& p, const std::string& l); void compare(Player& p, i64 now); void save(); std::string login(const nlohmann::json& j, i64 now); std::string report(const nlohmann::json& j, i64 now);
 };
 class Server {

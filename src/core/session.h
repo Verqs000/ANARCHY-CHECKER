@@ -20,6 +20,8 @@ PreLaunch runPreLaunch(TrustService& trust, EventLog& log, const std::function<v
 struct Hook { std::string what, value; bool block; }; std::vector<Hook> launchHooks();
 /// OpenXR layers sit between a game and the headset and can change every pose. Returns name -> library.
 std::vector<std::pair<std::string, std::wstring>> openXrLayers();
+/// SteamVR drivers without a signature that nobody has allowed.
+struct VrDriverFile { std::string name; std::wstring path; std::string sha256, detail; }; std::vector<VrDriverFile> unknownVrDrivers(TrustService& t);
 struct Quarantined { std::string id, original, sha256, reason; i64 time = 0; };
 /// Why the app needs this file; "" when it does not belong to it.
 std::string neededBy(const SteamApp& app, const std::wstring& path);
