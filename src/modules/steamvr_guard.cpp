@@ -14,7 +14,7 @@ namespace {
 struct SteamVrGuard : Module {
     SteamVrGuard() : Module("steamvr-guard", "SteamVR Settings and Drivers", "Holds SteamVR to the league's settings, puts back anything that is changed, and checks every tracking driver.", 2) {}
     Gpu gpu; Verification vr; bool verified = false; std::map<std::string, int> tries; double nextDrivers = 0; std::set<std::wstring> seen; u64 lastWrite = 0; double lastHz = 0; int drivers = 0; std::string rules;
-    void attach(Engine& e, Session&) override { gpu = installedGpu(); tries.clear(); seen.clear(); nextDrivers = 0; lastWrite = 0; drivers = 0; rules = "Settings follow the league rules"; if (!verified) if (auto a = findApp(policy::kSteamVrAppId)) { vr = verifyApp(*a); verified = true; if (!vr.available) e.info(name, "steamvr-files", "SteamVR's own files could not be compared with Steam: " + vr.detail);
+    void attach(Engine& e, Session&) override { gpu = installedGpu(); tries.clear(); seen.clear(); nextDrivers = 0; lastWrite = 0; fewSince = 0; drivers = 0; rules = "Settings follow the league rules"; if (!verified) if (auto a = findApp(policy::kSteamVrAppId)) { vr = verifyApp(*a); verified = true; if (!vr.available) e.info(name, "steamvr-files", "SteamVR's own files could not be compared with Steam: " + vr.detail);
             for (auto& m : vr.modified) if (loadsCode(m)) { auto p = join(a->dir, m); if (!e.trust.evaluate(p).trusted()) e.report({ name, "steamvr-file-changed", "file:" + U(lower(p)), "SteamVR's file " + U(m) + " is not the one Steam shipped", .85, false, { {"path", U(p)} }, p, {} }); } } }
     void settings(Engine& e) {
         auto f = vrSettingsFile(); WIN32_FILE_ATTRIBUTE_DATA d{}; if (f.empty() || !GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &d)) { rules = "SteamVR's settings were not found"; return; } bool running = processRunning(L"vrserver.exe"); double hz = 0; if (live().vr) { std::lock_guard l(live().m); hz = live().hz; } if (ft64(d.ftLastWriteTime) == lastWrite && hz == lastHz && tries.empty()) return; lastWrite = ft64(d.ftLastWriteTime); lastHz = hz;
@@ -24,6 +24,7 @@ struct SteamVrGuard : Module {
             if (n == 10) e.report({ name, "setting-forced", "vrsetting:" + id, "A SteamVR setting keeps breaking the rules after being put back: " + x.rule, .5, false, { {"setting", id}, {"value", x.now} }, {}, {} }); }
         rules = fmt("%zu setting(s) being put back", r.fixes.size());
     }
+    double fewSince = 0;                                                       // SteamVR needs a moment to find the base stations
     void driver(Engine& e, const std::wstring& dir, bool external) {
         std::wstring n = fileName(dir), bin = dir + L"\\bin\\win64"; if (!isDir(bin)) return; drivers++; walk(bin, 1, [&](const std::wstring& p, const WIN32_FIND_DATAW&) {
             if (extension(p) != L".dll" || !seen.insert(lower(p)).second) return; auto v = e.trust.evaluate(p); if (v.trusted()) return; bool main = istarts(fileName(p), L"driver_"); auto lp = lower(p);
@@ -33,7 +34,7 @@ struct SteamVrGuard : Module {
     }
     void tick(Engine& e, Session&) override {
         settings(e); if (nowSeconds() > nextDrivers) { nextDrivers = nowSeconds() + 30; drivers = 0; auto rt = vrRuntimeDir(); if (!rt.empty()) walk(rt + L"\\drivers", 0, [&](const std::wstring& p, const WIN32_FIND_DATAW& d) { if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) driver(e, p, false); }); for (auto& x : vrExternalDrivers()) driver(e, x, true); }
-        int bs = live().baseStations; if (bs >= 0 && bs < policy::kMinBaseStations) e.report({ name, "base-stations", "vr:base-stations", fmt("Only %d base station is tracking; the rules ask for at least %d", bs, policy::kMinBaseStations), .2, false, {}, {}, {} });
+        int bs = live().baseStations; if (bs < 0 || bs >= policy::kMinBaseStations) fewSince = 0; else if (!fewSince) fewSince = nowSeconds(); else if (nowSeconds() - fewSince > 60) e.report({ name, "base-stations", "vr:base-stations", fmt("Only %d base station is tracking; the rules ask for at least %d", bs, policy::kMinBaseStations), .2, false, {}, {}, {} });
         e.detail(*this, rules + fmt(" · %d drivers checked", drivers) + (bs >= 0 ? fmt(" · %d base stations", bs) : ""));
     }
 };

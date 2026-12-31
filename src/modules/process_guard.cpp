@@ -25,7 +25,7 @@ struct ProcessGuard : Module {
         ok = refused(s.pid);
         BOOL dbg = FALSE; if (CheckRemoteDebuggerPresent(s.game, &dbg) && dbg) e.report({ name, "debugger", "tamper:debugger", "A debugger is attached to the game", .92, true, {}, {}, {} });
         bool complete = true; if (!full || pass++ % 3 == 0) audit(e, s, complete);
-        e.detail(*this, std::string(ok ? (full ? "Fully locked" : "Locked (letting SteamVR finish connecting)") : "Lock NOT effective") + (complete ? "" : " · run as administrator to see every program") + (closed ? fmt(" · %d handle(s) closed", closed) : ""), !ok || !complete);
+        e.detail(*this, std::string(ok ? (full ? "Fully locked" : "Locked (letting SteamVR finish connecting)") : "Lock NOT effective") + (complete ? "" : isElevated() ? " · some Windows programs do not allow a look inside" : " · run as administrator to see every program") + (closed ? fmt(" · %d handle(s) closed", closed) : ""), !ok || !complete);
         if (!ok && s.age() > 10) throw std::runtime_error("Windows still allows other programs to write to the game");
     }
     void audit(Engine& e, Session& s, bool& complete) {
