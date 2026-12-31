@@ -1,6 +1,10 @@
 // The little this program does on the internet by itself: asking GitHub for a newer version, and the referee's Discord messages.
 #pragma once
 #include "referee.h"
+#include <functional>
+#include <optional>
+#include <set>
+#include <map>
 namespace anarchy::net {
 struct WebAnswer { int status = 0; std::string body; bool ok() const { return status >= 200 && status < 300; } };
 /// https only. Windows checks the certificate. `most`: larger answers are refused.

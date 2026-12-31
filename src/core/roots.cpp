@@ -1,3 +1,4 @@
+#include <memory>
 #include "roots.h"
 #include <wincrypt.h>
 namespace anarchy {

@@ -1,5 +1,9 @@
 // The window around the pages, and what several of the programs draw the same way.
 #pragma once
+#include <mutex>
+#include <thread>
+#include <atomic>
+#include <memory>
 #include "widgets.h"
 #include "net/client.h"
 #include "net/web.h"
