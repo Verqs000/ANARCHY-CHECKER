@@ -7,6 +7,7 @@ enum class RootKind { Public, Added, Unlisted };      // Added: somebody put it 
 RootKind rootKind(const std::string& sha1);           // upper-case SHA-1 of the root certificate
 struct AddedRoot { std::string sha1, name, store; bool canSignPrograms = false; i64 from = 0; };
 std::vector<AddedRoot> addedRoots();                  // every root on this PC that is not public
+std::string rootListNote();                           // "" when it could, or why not
 bool rootListVerified();                              // Microsoft's own signed list of public roots could be read and checked
 bool builtInRoot(const std::string& sha1);
 }

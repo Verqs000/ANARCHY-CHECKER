@@ -189,7 +189,7 @@ std::string browser(Ctx& c, bool& ok) {      // Windows ships SQLite; the downlo
 /// Certificates decide whose signature Windows believes. One that was added here and carries a trusted company's name exists to fake signatures.
 std::string certificates(Ctx& c, bool& ok) {
     auto a = addedRoots(); ok = true; for (auto& r : a) { bool exact = trustedPublisher(r.name), like = false; for (auto w : { L"microsoft", L"valve", L"nvidia", L"steam" }) like |= icontains(W(r.name), w); bool bad = r.canSignPrograms && exact; c.add({ "Certificates", "Certificates", r.name.empty() ? r.sha1 : r.name, r.sha1, bad ? "Fake certificate" : "Added certificate", (bad ? "It carries the name of a company that did not make it, so programs signed with it look genuine" : "This PC was told to believe it, and it is not a public one. Antivirus, company networks and developer tools add their own") + (". Added for " + r.store), r.from, bad ? Grade::Strong : like && r.canSignPrograms ? Grade::Look : Grade::Note }); }
-    return fmt("%zu added", a.size()) + (rootListVerified() ? "" : ", Microsoft's list is not on this PC");
+    return fmt("%zu added", a.size()) + (rootListVerified() ? "" : ", compared with the built-in list: Microsoft's own list, " + rootListNote());
 }
 std::string leftovers(Ctx& c, bool&) {
     std::vector<std::wstring> users; walk(env(L"SystemDrive") + L"\\Users", 0, [&](const std::wstring& u, const WIN32_FIND_DATAW& d) { if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && !(d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) users.push_back(u); }); int n = 0;
