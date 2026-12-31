@@ -62,10 +62,11 @@ bool isUserWritableLocation(const std::wstring& p) {
     if (l[1] == L':') { UINT t = GetDriveTypeW(l.substr(0, 3).c_str()); if (t == DRIVE_REMOVABLE || t == DRIVE_REMOTE || t == DRIVE_CDROM || t == DRIVE_RAMDISK) return true; }
     return false;
 }
+static std::string plainName(std::string s) { s = lower(s); while (!s.empty() && (s.back() == '.' || s.back() == ' ')) s.pop_back(); return s; }      // "Inc" and "Inc." are the same company
 static const std::set<std::string>& publishers() {
-    static const std::set<std::string> s = [] { std::set<std::string> r; for (auto p : { "Microsoft Windows", "Microsoft Corporation", "Microsoft Windows Publisher", "Microsoft Windows Hardware Compatibility Publisher", "Microsoft 3rd Party Application Component", ".NET",
+    static const std::set<std::string> s = [] { std::set<std::string> r; for (std::string p : { "Microsoft Windows", "Microsoft Corporation", "Microsoft Windows Publisher", "Microsoft Windows Hardware Compatibility Publisher", "Microsoft 3rd Party Application Component", ".NET",
         "Microsoft Windows Software Compatibility Publisher", "Valve", "Valve Corp.", "Valve Corporation", "Unity Technologies SF", "Unity Technologies ApS", "Unity Technologies Inc.", "NVIDIA Corporation", "Advanced Micro Devices, Inc.", "Advanced Micro Devices", "Advanced Micro Devices Inc.",
-        "Intel Corporation", "Intel(R) Corporation", "Oculus VR, LLC", "Facebook Technologies, LLC", "Meta Platforms Technologies, LLC", "Meta Platforms, Inc.", "HTC Corporation", "HTC Corp.", "Virtual Desktop, Inc.", "Pimax Technology (Shanghai) Co., Ltd.", "Varjo Technologies Oy", "Bigscreen, Inc.", "Discord Inc." }) r.insert(lower(std::string(p))); return r; }(); return s;
+        "Intel Corporation", "Intel(R) Corporation", "Oculus VR, LLC", "Facebook Technologies, LLC", "Meta Platforms Technologies, LLC", "Meta Platforms, Inc.", "HTC Corporation", "HTC Corp.", "Virtual Desktop, Inc.", "Pimax Technology (Shanghai) Co., Ltd.", "Varjo Technologies Oy", "Bigscreen, Inc.", "Discord Inc." }) r.insert(plainName(p)); return r; }(); return s;
 }
 void TrustService::setReference(std::map<std::wstring, std::string> f) { std::lock_guard l(m_); ref_ = std::move(f); cache_.clear(); }
 void TrustService::approve(const std::string& sha, const std::string& label) { std::lock_guard l(m_); approved_[sha] = label; cache_.clear(); }
@@ -81,7 +82,7 @@ Verdict TrustService::evaluate(const std::wstring& path) {
     std::string label; { std::lock_guard l(m_); if (auto a = approved_.find(h.sha256); a != approved_.end()) label = a->second; }
     if (ref) { v.kind = !want.empty() && want == h.sha256 ? Trust::Steam : Trust::Modified; v.detail = v.kind == Trust::Steam ? "identical to the file Steam shipped" : "different from the file Steam shipped"; }
     else if (!label.empty()) { v.kind = Trust::Approved; v.detail = label; }
-    else if (auto s = verifySignature(path); s.valid) { v.publisher = s.publisher; v.kind = publishers().count(lower(s.publisher)) ? Trust::Publisher : Trust::SignedOther; v.detail = "signed by " + (s.publisher.empty() ? std::string("an unnamed publisher") : s.publisher); }
+    else if (auto s = verifySignature(path); s.valid) { v.publisher = s.publisher; v.kind = publishers().count(plainName(s.publisher)) ? Trust::Publisher : Trust::SignedOther; v.detail = "signed by " + (s.publisher.empty() ? std::string("an unnamed publisher") : s.publisher); }
     else if (isWindowsFile(path)) { v.kind = Trust::System; v.publisher = "Microsoft Windows"; v.detail = "Windows file owned by TrustedInstaller"; }
     else { v.kind = Trust::Unsigned; v.detail = "no valid signature"; }
     if (v.kind == Trust::Unsigned || v.kind == Trust::SignedOther) {      // much of what Steam installs is not signed; Steam's own list says whether it is the real file

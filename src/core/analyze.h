@@ -8,6 +8,7 @@ struct FileRisk {
     std::vector<std::string> can;                 // abilities: "write into other programs", "start code in other programs", ...
     std::vector<std::string> aimedAt;             // targets:   "Gorilla Tag", "SteamVR tracking", "Unity Mono", ...
     bool injects = false, loadsDrivers = false, reads = false;
+    std::string builtWith;                        // a browser engine or language runtime that brings these abilities along
     double weight = 0; std::string summary() const;
 };
 FileRisk analyzeFile(const std::wstring& path);
