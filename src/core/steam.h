@@ -19,6 +19,8 @@ struct Verification {
 };
 /// Every file Steam installed for the app, lower case and relative to its folder. Nothing when Steam's lists cannot be read.
 std::optional<std::set<std::wstring>> steamFiles(const SteamApp& app);
+/// Compares one file anywhere in a Steam library with the list Steam keeps for that app. Many files Steam installs, SteamVR's own among them, carry no signature.
+enum class FromSteam { NotSteam, NoList, NotListed, Changed, Same }; FromSteam steamFile(const std::wstring& path, SteamApp& app);
 bool loadsCode(const std::wstring& rel);                                   // files a cheat could use to run code or change behaviour
 Verification verifyApp(const SteamApp& app, const std::function<void(size_t, size_t)>& progress = {});
 }

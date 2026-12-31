@@ -1,4 +1,6 @@
 #include "trust.h"
+#include "steam.h"
+#include "policy.h"
 #include <wintrust.h>
 #include <softpub.h>
 #include <mscat.h>
@@ -82,6 +84,10 @@ Verdict TrustService::evaluate(const std::wstring& path) {
     else if (auto s = verifySignature(path); s.valid) { v.publisher = s.publisher; v.kind = publishers().count(lower(s.publisher)) ? Trust::Publisher : Trust::SignedOther; v.detail = "signed by " + (s.publisher.empty() ? std::string("an unnamed publisher") : s.publisher); }
     else if (isWindowsFile(path)) { v.kind = Trust::System; v.publisher = "Microsoft Windows"; v.detail = "Windows file owned by TrustedInstaller"; }
     else { v.kind = Trust::Unsigned; v.detail = "no valid signature"; }
-    std::lock_guard l(m_); if (cache_.size() > 20000) cache_.clear(); cache_[key] = v; return v;
+    if (v.kind == Trust::Unsigned || v.kind == Trust::SignedOther) {      // much of what Steam installs is not signed; Steam's own list says whether it is the real file
+        SteamApp a; auto r = steamFile(path, a); bool valve = a.appId == policy::kSteamVrAppId || a.appId == policy::kGameAppId; if (r == FromSteam::Same && valve) { v.kind = Trust::Steam; v.publisher = "Steam"; v.detail = "identical to the file Steam shipped with " + a.name; }
+        else if (r == FromSteam::Same) { v.kind = Trust::SignedOther; v.publisher = a.name + " on Steam"; v.detail = "identical to the file Steam shipped with " + a.name; }          // real, but anyone can sell a tool on Steam: not trusted blindly
+        else if (r == FromSteam::Changed) v.detail += ", and different from the file Steam shipped with " + a.name; else if (r == FromSteam::NoList && valve) { v.noList = true; v.detail += "; Steam's file list for " + a.name + " is not on this PC, so it could not be compared"; } }
+    std::lock_guard l(m_); if (cache_.size() > 20000) cache_.clear(); if (!v.noList) cache_[key] = v; return v;
 }
 }

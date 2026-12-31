@@ -1,5 +1,6 @@
 #include "steam.h"
 #include <algorithm>
+#include <memory>
 #include <array>
 #include <regex>
 #include <thread>
@@ -89,5 +90,15 @@ Verification verifyApp(const SteamApp& a, const std::function<void(size_t, size_
     walk(a.dir, 12, [&](const std::wstring& p, const WIN32_FIND_DATAW& d) { if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return; auto rel = p.substr(a.dir.size() + 1); if (!known.count(lower(rel)) && loadsCode(rel)) v.extra.push_back(rel); });
     v.available = true; v.checked = todo.size(); v.fingerprint = sha256(finger).substr(0, 12);
     v.detail = v.clean() ? fmt("%zu files identical to Steam's", v.checked) : fmt("%zu changed, %zu missing of %zu files", v.modified.size(), v.missing.size(), v.checked); return v;
+}
+FromSteam steamFile(const std::wstring& given, SteamApp& app) {
+    auto path = given; std::replace(path.begin(), path.end(), L'/', L'\\'); if (path.find(L"\\..\\") != std::wstring::npos) return FromSteam::NotSteam; wchar_t full[2048]; if (path.find(L'~') != std::wstring::npos) if (DWORD n = GetLongPathNameW(path.c_str(), full, 2048); n && n < 2048) path = full;
+    auto low = lower(path); static const std::wstring mid = L"\\steamapps\\common\\"; auto at = low.find(mid); if (at == std::wstring::npos) return FromSteam::NotSteam; auto from = at + mid.size(), end = low.find(L'\\', from); if (end == std::wstring::npos) return FromSteam::NotSteam; auto lib = path.substr(0, at), dir = low.substr(0, end), rel = low.substr(end + 1);
+    struct List { i64 made = 0; bool complete = false; SteamApp app; std::map<std::wstring, ManifestFile> files; }; static std::mutex m; static std::map<std::wstring, std::shared_ptr<List>> all; std::shared_ptr<List> l;
+    { std::lock_guard g(m); auto& e = all[dir]; if (!e || unixNow() - e->made > 60) { auto x = std::make_shared<List>(); x->made = unixNow(); auto libs = steamLibraries();      // only folders Steam itself uses: anyone can make a folder that looks like one
+            if (std::any_of(libs.begin(), libs.end(), [&](std::wstring q) { std::replace(q.begin(), q.end(), L'/', L'\\'); while (!q.empty() && q.back() == L'\\') q.pop_back(); return ieq(q, lib); })) walk(lib + L"\\steamapps", 0, [&](const std::wstring& p, const WIN32_FIND_DATAW&) {
+            if (x->app.appId || !istarts(fileName(p), L"appmanifest_") || extension(p) != L".acf") return; auto a = parseAppManifest(readText(p)); if (!a || !ieq(W(a->name), path.substr(from, end - from))) return; a->library = lib; a->dir = path.substr(0, end); if (auto s = steamPath()) a->steam = *s; else a->steam = lib; x->app = *a; x->complete = !a->depots.empty();
+            for (auto& [dep, id] : a->depots) { auto b = depotList(*a, dep, id); std::string err; auto d = b ? parseManifest(*b, err) : std::nullopt; if (!d || d->depot != dep || d->id != id) { x->complete = false; continue; } for (auto& f : d->files) if (!f.dir) x->files[lower(f.path)] = f; } }); e = x; } l = e; }
+    if (!l->app.appId) return FromSteam::NotSteam; app = l->app; auto f = l->files.find(rel); if (f == l->files.end()) return l->complete ? FromSteam::NotListed : FromSteam::NoList; auto h = hashFile(path, true); return h.ok && h.size == f->second.size && h.sha1 == f->second.sha1 ? FromSteam::Same : FromSteam::Changed;
 }
 }

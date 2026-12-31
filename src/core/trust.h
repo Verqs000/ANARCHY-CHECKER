@@ -4,7 +4,7 @@
 namespace anarchy {
 enum class Trust { Steam, Approved, System, Publisher, SignedOther, Unsigned, Modified, Missing };
 const char* trustName(Trust t);
-struct Verdict { Trust kind = Trust::Missing; std::string publisher, sha256, detail; bool trusted() const { return kind <= Trust::Publisher; } bool isSigned() const { return kind == Trust::Publisher || kind == Trust::SignedOther || kind == Trust::System; } };
+struct Verdict { Trust kind = Trust::Missing; std::string publisher, sha256, detail; bool noList = false; bool trusted() const { return kind <= Trust::Publisher; } bool isSigned() const { return kind == Trust::Publisher || kind == Trust::SignedOther || kind == Trust::System; } };
 struct Signature { bool valid = false; std::string publisher; };
 Signature verifySignature(const std::wstring& path);
 /// True for files in the parts of the Windows folder only administrators can write, owned by Windows itself.

@@ -5,6 +5,7 @@
   devices) but cannot promise to find them.
 - A USB board can pretend to be an ordinary brand of keyboard, and a DMA card can carry the ID of an ordinary card. Then only what they do afterwards can be noticed.
 - Unknown boards are flagged, never punished: honest projects and home-made trackers use the same ones.
+- Unsigned SteamVR files are compared with the lists Steam keeps on the PC. Somebody who rewrites those lists with care could hide a changed file.
 - There is no kernel driver. An unsigned one would need test signing, which makes the PC easier to cheat on.
 - Tag checks cover tags this PC sends or handles as room master. Another player who runs no checker is not covered.
 - The names of Gorilla Tag's tag methods and some fields have not been checked against the current game. The Protection page shows
